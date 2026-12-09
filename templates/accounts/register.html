@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Register – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+    <div class="row justify-content-center">
+        <div class="col-md-7 col-lg-5">
+            <div class="cm-card p-4 p-md-5">
+                <div class="text-center mb-4">
+                    <div class="fs-1 text-warning"><i class="bi bi-person-plus-fill"></i></div>
+                    <h2 class="fw-bold mb-1">Join CHESSMASTER</h2>
+                    <p class="cm-muted small mb-0">Start at 1200 ELO and compete globally.</p>
+                </div>
+                <form method="post" novalidate>
+                    {% csrf_token %}
+                    {% if form.non_field_errors %}
+                        <div class="alert alert-danger py-2 small">{{ form.non_field_errors }}</div>
+                    {% endif %}
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ form.username.id_for_label }}">Username</label>
+                        {{ form.username }}
+                        {% if form.username.errors %}<div class="text-danger small mt-1">{{ form.username.errors }}</div>{% endif %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ form.email.id_for_label }}">Email</label>
+                        {{ form.email }}
+                        {% if form.email.errors %}<div class="text-danger small mt-1">{{ form.email.errors }}</div>{% endif %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ form.password1.id_for_label }}">Password</label>
+                        {{ form.password1 }}
+                        {% if form.password1.errors %}<div class="text-danger small mt-1">{{ form.password1.errors }}</div>{% endif %}
+                    </div>
+                    <div class="mb-4">
+                        <label class="form-label fw-semibold" for="{{ form.password2.id_for_label }}">Confirm Password</label>
+                        {{ form.password2 }}
+                        {% if form.password2.errors %}<div class="text-danger small mt-1">{{ form.password2.errors }}</div>{% endif %}
+                    </div>
+                    <button type="submit" class="btn btn-cm-gold w-100 py-2">
+                        <i class="bi bi-check2-circle me-1"></i> Create Account
+                    </button>
+                </form>
+                <div class="text-center mt-3 small cm-muted">
+                    Already registered? <a href="{% url 'accounts:login' %}" class="text-decoration-none">Sign in here</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

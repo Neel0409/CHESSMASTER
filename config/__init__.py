@@ -1,0 +1,1 @@
+# CHESSMASTER Django config package

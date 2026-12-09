@@ -1,0 +1,162 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}CHESSMASTER – Ultimate Chess Arena{% endblock %}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="{% static 'css/chessmaster.css' %}" rel="stylesheet">
+    {% block extra_css %}{% endblock %}
+</head>
+<body>
+<nav class="navbar navbar-expand-lg cm-navbar sticky-top">
+    <div class="container">
+        <a class="navbar-brand cm-brand" href="{% url 'home' %}">
+            <i class="bi bi-trophy-fill"></i> CHESSMASTER
+        </a>
+        <div class="d-flex align-items-center gap-2 order-lg-3">
+            <button id="themeToggleBtn" type="button" class="btn btn-sm btn-cm-outline" title="Toggle Dark/Light Theme">
+                <i id="themeToggleIcon" class="bi bi-sun-fill"></i>
+            </button>
+            <button class="navbar-toggler border-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#cmNavbarNav" aria-controls="cmNavbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+        </div>
+        <div class="collapse navbar-collapse order-lg-2" id="cmNavbarNav">
+            <ul class="navbar-nav me-auto mb-2 mb-lg-0 ms-lg-3 gap-1">
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'home' %}active{% endif %}" href="{% url 'home' %}">
+                        <i class="bi bi-house-door me-1"></i>Home
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'play_local' %}active{% endif %}" href="{% url 'chess_game:play_local' %}">
+                        <i class="bi bi-grid-3x3 me-1"></i>Play Chess
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'play_ai' %}active{% endif %}" href="{% url 'chess_game:play_ai' %}">
+                        <i class="bi bi-cpu me-1"></i>Computer
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.app_name == 'multiplayer' %}active{% endif %}" href="{% url 'multiplayer:lobby' %}">
+                        <i class="bi bi-globe2 me-1"></i>Online Multiplayer
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.app_name == 'leaderboard' %}active{% endif %}" href="{% url 'leaderboard:index' %}">
+                        <i class="bi bi-bar-chart-line me-1"></i>Leaderboard
+                    </a>
+                </li>
+            </ul>
+            <ul class="navbar-nav ms-auto mb-2 mb-lg-0 align-items-lg-center gap-2">
+                {% if user.is_authenticated %}
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.resolver_match.app_name == 'dashboard' %}active{% endif %}" href="{% url 'dashboard:index' %}">
+                            <i class="bi bi-speedometer2 me-1"></i>Dashboard
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {% if request.resolver_match.url_name == 'profile' or request.resolver_match.url_name == 'my_profile' %}active{% endif %}" href="{% url 'accounts:profile' username=user.username %}">
+                            <i class="bi bi-person-circle me-1"></i>{{ user.username }}
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <form method="post" action="{% url 'accounts:logout' %}" class="d-inline">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-sm btn-outline-danger">
+                                <i class="bi bi-box-arrow-right me-1"></i>Logout
+                            </button>
+                        </form>
+                    </li>
+                {% else %}
+                    <li class="nav-item">
+                        <a class="btn btn-sm btn-cm-outline" href="{% url 'accounts:login' %}">Login</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="btn btn-sm btn-cm-gold" href="{% url 'accounts:register' %}">Register</a>
+                    </li>
+                {% endif %}
+            </ul>
+        </div>
+    </div>
+</nav>
+
+<main>
+    {% if messages %}
+        <div class="container pt-3">
+            {% for message in messages %}
+                <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">
+                    {{ message }}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="cm-footer">
+    <div class="container">
+        <div class="row gy-3 align-items-center">
+            <div class="col-md-5">
+                <div class="cm-brand mb-1"><i class="bi bi-trophy-fill"></i> CHESSMASTER</div>
+                <p class="cm-muted small mb-0">
+                    Competitive chess arena powered by Django, python-chess, Stockfish integration, and Channels WebSockets.
+                </p>
+            </div>
+            <div class="col-md-4 d-flex gap-3 flex-wrap small">
+                <a href="{% url 'chess_game:play_local' %}" class="text-decoration-none cm-muted">Pass &amp; Play</a>
+                <a href="{% url 'chess_game:play_ai' %}" class="text-decoration-none cm-muted">Play AI</a>
+                <a href="{% url 'multiplayer:lobby' %}" class="text-decoration-none cm-muted">Online Arena</a>
+                <a href="{% url 'leaderboard:index' %}" class="text-decoration-none cm-muted">Leaderboard</a>
+            </div>
+            <div class="col-md-3 text-md-end small cm-muted">
+                &copy; 2026 CHESSMASTER Arena
+            </div>
+        </div>
+    </div>
+</footer>
+
+<!-- Toast Container -->
+<div id="cmToastContainer" class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index: 1090;"></div>
+
+<!-- Reusable Confirmation Modal -->
+<div class="modal fade" id="cmConfirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content cm-card">
+            <div class="modal-header border-secondary">
+                <h5 class="modal-title" id="cmConfirmTitle">Confirm</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="cmConfirmBody">Are you sure?</div>
+            <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-cm-outline" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger" id="cmConfirmBtn">Confirm</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Pawn Promotion Modal -->
+<div class="modal fade" id="cmPromotionModal" tabindex="-1" data-bs-backdrop="static" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content cm-card">
+            <div class="modal-header border-secondary">
+                <h6 class="modal-title fw-bold">Choose Promotion Piece</h6>
+            </div>
+            <div class="modal-body">
+                <div id="cmPromotionChoices" class="d-flex justify-content-center gap-2 flex-wrap"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="{% static 'js/app.js' %}"></script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>

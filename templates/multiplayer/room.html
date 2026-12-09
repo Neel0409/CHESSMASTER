@@ -1,0 +1,360 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Room {{ room.room_code }} – Online Chess | CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="row g-4 align-items-start">
+        <div class="col-lg-7">
+            <!-- Top Player Bar -->
+            <div class="cm-player-bar mb-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span id="topConnDot" class="cm-dot-offline"></span>
+                    <span class="fw-bold" id="topPlayerName">Waiting...</span>
+                    <div id="topCaptured" class="d-flex gap-1 ms-2"></div>
+                </div>
+                <div id="topClock" class="cm-clock">10:00</div>
+            </div>
+
+            <div class="cm-board-wrapper">
+                <div id="onlineChessBoard"></div>
+            </div>
+
+            <!-- Bottom Player Bar -->
+            <div class="cm-player-bar mt-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span id="bottomConnDot" class="cm-dot-offline"></span>
+                    <span class="fw-bold" id="bottomPlayerName">{{ user.username }}</span>
+                    <div id="bottomCaptured" class="d-flex gap-1 ms-2"></div>
+                </div>
+                <div id="bottomClock" class="cm-clock">10:00</div>
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="cm-card p-4 mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div>
+                        <span class="small cm-muted">ROOM CODE</span>
+                        <h4 class="font-monospace fw-bold text-warning mb-0">{{ room.room_code }}</h4>
+                    </div>
+                    <div class="text-end">
+                        <span id="wsConnBadge" class="badge text-bg-warning">Connecting...</span>
+                        <div class="small cm-muted mt-1">Role: <strong class="text-uppercase">{{ player_role }}</strong></div>
+                    </div>
+                </div>
+
+                <div id="inviteBox" class="border border-secondary rounded p-2 mb-3">
+                    <div class="small cm-muted mb-1">Invite a Friend (Share Link or Code):</div>
+                    <div class="input-group input-group-sm">
+                        <input type="text" id="inviteLinkInput" class="form-control font-monospace" value="{{ invite_url }}" readonly>
+                        <button class="btn btn-cm-gold" type="button" id="copyInviteBtn">
+                            <i class="bi bi-clipboard"></i> Copy
+                        </button>
+                    </div>
+                </div>
+
+                <div id="onlineStatusAlert" class="alert alert-info py-2 small mb-3">
+                    Waiting for game state...
+                </div>
+
+                <div id="onlineDrawBanner" class="alert alert-warning d-none mb-3">
+                    <div class="small fw-semibold mb-2" id="onlineDrawText">Opponent offered a draw.</div>
+                    <div class="d-flex gap-2">
+                        <button type="button" id="onlineAcceptDrawBtn" class="btn btn-sm btn-success">Accept</button>
+                        <button type="button" id="onlineDeclineDrawBtn" class="btn btn-sm btn-outline-secondary">Decline</button>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <button type="button" id="onlineFlipBtn" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-arrow-repeat me-1"></i>Flip
+                    </button>
+                    {% if player_role != 'spectator' %}
+                        <button type="button" id="onlineDrawBtn" class="btn btn-sm btn-cm-outline">
+                            <i class="bi bi-handshake me-1"></i>Offer Draw
+                        </button>
+                        <button type="button" id="onlineResignBtn" class="btn btn-sm btn-outline-danger">
+                            <i class="bi bi-flag me-1"></i>Resign
+                        </button>
+                        <button type="button" id="onlineLeaveBtn" class="btn btn-sm btn-outline-secondary">
+                            <i class="bi bi-box-arrow-left me-1"></i>Leave
+                        </button>
+                    {% else %}
+                        <a href="{% url 'multiplayer:lobby' %}" class="btn btn-sm btn-cm-outline">Back to Lobby</a>
+                    {% endif %}
+                </div>
+
+                <h6 class="fw-bold mb-2">Move History</h6>
+                <div id="onlineMovesList" class="cm-moves-list border border-secondary rounded p-2 mb-3"></div>
+
+                <h6 class="fw-bold mb-2">Room Chat</h6>
+                <div id="chatMessages" class="border border-secondary rounded p-2 mb-2 small" style="height: 120px; overflow-y: auto;"></div>
+                <form id="chatForm" class="d-flex gap-2">
+                    <input type="text" id="chatInput" class="form-control form-control-sm" placeholder="Type a message..." maxlength="250">
+                    <button type="submit" class="btn btn-sm btn-cm-gold">Send</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chessboard.js' %}"></script>
+<script>
+(function () {
+    const roomCode = "{{ room.room_code|escapejs }}";
+    const initialRole = "{{ player_role|escapejs }}";
+    let myRole = initialRole;
+    let latestRoom = null;
+    let latestGame = null;
+    let socket = null;
+    let reconnectDelay = 1000;
+    let clockTimer = null;
+    let timeoutClaimed = false;
+
+    const initialOrientation = myRole === "black" ? "black" : "white";
+    const boardWidget = new ChessBoardWidget(document.getElementById("onlineChessBoard"), {
+        orientation: initialOrientation,
+        playableColor: myRole === "spectator" ? "none" : myRole,
+        onMove: (move) => {
+            if (!socket || socket.readyState !== WebSocket.OPEN) {
+                showToast("Connection lost. Reconnecting...", "warning");
+                return;
+            }
+            socket.send(JSON.stringify(Object.assign({ action: "make_move" }, move)));
+        },
+    });
+
+    function connectWS() {
+        const wsScheme = window.location.protocol === "https:" ? "wss" : "ws";
+        const wsUrl = `${wsScheme}://${window.location.host}/ws/room/${roomCode}/`;
+        socket = new WebSocket(wsUrl);
+
+        socket.onopen = () => {
+            reconnectDelay = 1000;
+            const badge = document.getElementById("wsConnBadge");
+            badge.className = "badge text-bg-success";
+            badge.textContent = "Live Connected";
+        };
+
+        socket.onmessage = (event) => {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "error") {
+                showToast(msg.detail, "danger");
+                if (latestGame) boardWidget.render(latestGame);
+                return;
+            }
+            if (msg.type === "chat") {
+                appendChat(msg.username, msg.message);
+                return;
+            }
+            if (msg.type === "room_state") {
+                myRole = msg.role || myRole;
+                latestRoom = msg.room;
+                latestGame = msg.game;
+                boardWidget.setPlayableColor(myRole === "spectator" ? "none" : myRole);
+                renderRoomState();
+            }
+        };
+
+        socket.onclose = (event) => {
+            const badge = document.getElementById("wsConnBadge");
+            if (event.code === 4401 || event.code === 4403) {
+                badge.className = "badge text-bg-danger";
+                badge.textContent = "Access Denied";
+                return;
+            }
+            badge.className = "badge text-bg-warning";
+            badge.textContent = "Reconnecting...";
+            setTimeout(() => {
+                reconnectDelay = Math.min(reconnectDelay * 1.5, 8000);
+                connectWS();
+            }, reconnectDelay);
+        };
+    }
+
+    function appendChat(username, text) {
+        const box = document.getElementById("chatMessages");
+        const line = document.createElement("div");
+        line.innerHTML = `<strong class="text-warning">${escapeHtml(username)}:</strong> ${escapeHtml(text)}`;
+        box.appendChild(line);
+        box.scrollTop = box.scrollHeight;
+    }
+
+    function renderRoomState() {
+        if (!latestRoom || !latestGame) return;
+
+        boardWidget.render(latestGame);
+        renderMovesList(document.getElementById("onlineMovesList"), latestGame.moves);
+
+        const whiteName = latestGame.white_player || "Waiting for White...";
+        const blackName = latestGame.black_player || "Waiting for Black...";
+        const orient = boardWidget.orientation;
+
+        if (orient === "white") {
+            document.getElementById("topPlayerName").textContent = `${blackName} (Black)`;
+            document.getElementById("bottomPlayerName").textContent = `${whiteName} (White)`;
+            document.getElementById("topConnDot").className = latestRoom.black_connected ? "cm-dot-online" : "cm-dot-offline";
+            document.getElementById("bottomConnDot").className = latestRoom.white_connected ? "cm-dot-online" : "cm-dot-offline";
+            renderCapturedPieces(document.getElementById("topCaptured"), latestGame.captured_by_black);
+            renderCapturedPieces(document.getElementById("bottomCaptured"), latestGame.captured_by_white);
+        } else {
+            document.getElementById("topPlayerName").textContent = `${whiteName} (White)`;
+            document.getElementById("bottomPlayerName").textContent = `${blackName} (Black)`;
+            document.getElementById("topConnDot").className = latestRoom.white_connected ? "cm-dot-online" : "cm-dot-offline";
+            document.getElementById("bottomConnDot").className = latestRoom.black_connected ? "cm-dot-online" : "cm-dot-offline";
+            renderCapturedPieces(document.getElementById("topCaptured"), latestGame.captured_by_white);
+            renderCapturedPieces(document.getElementById("bottomCaptured"), latestGame.captured_by_black);
+        }
+
+        updateClocksUI();
+
+        const statusAlert = document.getElementById("onlineStatusAlert");
+        const drawBanner = document.getElementById("onlineDrawBanner");
+
+        if (latestRoom.status === "waiting") {
+            statusAlert.className = "alert alert-info py-2 small mb-3";
+            statusAlert.textContent = "Waiting for an opponent to join. Share the invite link or room code!";
+            drawBanner.classList.add("d-none");
+        } else if (latestGame.status === "completed") {
+            statusAlert.className = "alert alert-warning py-2 small mb-3";
+            const outcome = latestGame.winner_color === "draw"
+                ? "Match Drawn"
+                : `${latestGame.winner || latestGame.winner_color} Wins!`;
+            statusAlert.innerHTML = `<strong>${escapeHtml(outcome)} (${escapeHtml(latestGame.result)})</strong> &mdash; ${escapeHtml(latestGame.termination_reason.replace(/_/g, " "))}`;
+            drawBanner.classList.add("d-none");
+        } else if (latestRoom.status === "closed" || latestGame.status === "abandoned") {
+            statusAlert.className = "alert alert-secondary py-2 small mb-3";
+            statusAlert.textContent = "Room closed.";
+            drawBanner.classList.add("d-none");
+        } else {
+            const turnText = latestGame.turn === myRole ? "Your Turn" : `${latestGame.turn.toUpperCase()}'s Turn`;
+            statusAlert.className = latestGame.in_check ? "alert alert-danger py-2 small mb-3" : "alert alert-success py-2 small mb-3";
+            statusAlert.textContent = latestGame.in_check ? `${turnText} (CHECK!)` : turnText;
+
+            if (latestGame.draw_offered_by && latestGame.draw_offered_by !== myRole && myRole !== "spectator") {
+                drawBanner.classList.remove("d-none");
+                document.getElementById("onlineDrawText").textContent = "Your opponent offered a draw.";
+            } else {
+                drawBanner.classList.add("d-none");
+            }
+        }
+    }
+
+    function updateClocksUI() {
+        if (!latestGame) return;
+        const orient = boardWidget.orientation;
+        const topSecs = orient === "white" ? latestGame.black_time_remaining : latestGame.white_time_remaining;
+        const bottomSecs = orient === "white" ? latestGame.white_time_remaining : latestGame.black_time_remaining;
+        const topColor = orient === "white" ? "black" : "white";
+        const bottomColor = orient === "white" ? "white" : "black";
+
+        const topEl = document.getElementById("topClock");
+        const bottomEl = document.getElementById("bottomClock");
+        topEl.textContent = formatChessClock(topSecs);
+        bottomEl.textContent = formatChessClock(bottomSecs);
+
+        topEl.className = `cm-clock ${latestGame.status === "active" && latestGame.turn === topColor ? "active" : ""} ${topSecs < 30 ? "low" : ""}`;
+        bottomEl.className = `cm-clock ${latestGame.status === "active" && latestGame.turn === bottomColor ? "active" : ""} ${bottomSecs < 30 ? "low" : ""}`;
+    }
+
+    clockTimer = setInterval(() => {
+        if (!latestGame || latestGame.status !== "active" || latestGame.moves.length === 0) return;
+        if (latestGame.turn === "white") {
+            latestGame.white_time_remaining = Math.max(0, latestGame.white_time_remaining - 1);
+            if (latestGame.white_time_remaining === 0 && !timeoutClaimed && myRole !== "spectator" && socket && socket.readyState === WebSocket.OPEN) {
+                timeoutClaimed = true;
+                socket.send(JSON.stringify({ action: "claim_timeout" }));
+            }
+        } else {
+            latestGame.black_time_remaining = Math.max(0, latestGame.black_time_remaining - 1);
+            if (latestGame.black_time_remaining === 0 && !timeoutClaimed && myRole !== "spectator" && socket && socket.readyState === WebSocket.OPEN) {
+                timeoutClaimed = true;
+                socket.send(JSON.stringify({ action: "claim_timeout" }));
+            }
+        }
+        updateClocksUI();
+    }, 1000);
+
+    document.getElementById("copyInviteBtn").addEventListener("click", async () => {
+        const val = document.getElementById("inviteLinkInput").value;
+        await navigator.clipboard.writeText(val);
+        showToast("Invite link copied!", "success");
+    });
+
+    document.getElementById("onlineFlipBtn").addEventListener("click", () => {
+        boardWidget.flip();
+        renderRoomState();
+    });
+
+    const drawBtn = document.getElementById("onlineDrawBtn");
+    if (drawBtn) {
+        drawBtn.addEventListener("click", () => {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ action: "offer_draw" }));
+                showToast("Draw offer sent.", "info");
+            }
+        });
+    }
+
+    document.getElementById("onlineAcceptDrawBtn").addEventListener("click", () => {
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ action: "respond_draw", accept: true }));
+        }
+    });
+
+    document.getElementById("onlineDeclineDrawBtn").addEventListener("click", () => {
+        if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ action: "respond_draw", accept: false }));
+        }
+    });
+
+    const resignBtn = document.getElementById("onlineResignBtn");
+    if (resignBtn) {
+        resignBtn.addEventListener("click", () => {
+            showConfirmModal({
+                title: "Resign Match",
+                body: "Are you sure you want to resign this rated online match?",
+                confirmText: "Resign",
+                onConfirm: () => {
+                    if (socket && socket.readyState === WebSocket.OPEN) {
+                        socket.send(JSON.stringify({ action: "resign" }));
+                    }
+                },
+            });
+        });
+    }
+
+    const leaveBtn = document.getElementById("onlineLeaveBtn");
+    if (leaveBtn) {
+        leaveBtn.addEventListener("click", () => {
+            showConfirmModal({
+                title: "Leave Room",
+                body: "Leaving an active match counts as a forfeit. Leave room?",
+                confirmText: "Leave Room",
+                onConfirm: async () => {
+                    try {
+                        await cmFetch(`/api/online/rooms/${roomCode}/leave/`, { method: "POST" });
+                    } catch (e) {}
+                    window.location.href = "{% url 'multiplayer:lobby' %}";
+                },
+            });
+        });
+    }
+
+    document.getElementById("chatForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const input = document.getElementById("chatInput");
+        const text = input.value.trim();
+        if (text && socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ action: "chat", message: text }));
+            input.value = "";
+        }
+    });
+
+    connectWS();
+})();
+</script>
+{% endblock %}

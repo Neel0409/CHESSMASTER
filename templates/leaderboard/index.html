@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Global Leaderboard – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+        <div>
+            <h2 class="fw-bold mb-1"><i class="bi bi-trophy-fill text-warning me-2"></i>Global Leaderboard</h2>
+            <p class="cm-muted mb-0">Rankings updated automatically from rated online matches ({{ total_players }} players).</p>
+        </div>
+    </div>
+
+    <div class="cm-card p-4">
+        <form method="get" class="row g-2 mb-4">
+            <div class="col-md-6">
+                <div class="input-group">
+                    <span class="input-group-text bg-transparent border-secondary cm-muted"><i class="bi bi-search"></i></span>
+                    <input type="text" name="q" value="{{ search }}" class="form-control" placeholder="Search player username...">
+                </div>
+            </div>
+            <div class="col-md-4">
+                <select name="sort" class="form-select" onchange="this.form.submit()">
+                    <option value="rating" {% if sort_by == 'rating' %}selected{% endif %}>Sort by Rating (ELO)</option>
+                    <option value="wins" {% if sort_by == 'wins' %}selected{% endif %}>Sort by Total Wins</option>
+                    <option value="win_rate" {% if sort_by == 'win_rate' %}selected{% endif %}>Sort by Win Percentage</option>
+                    <option value="games" {% if sort_by == 'games' %}selected{% endif %}>Sort by Total Games</option>
+                </select>
+            </div>
+            <div class="col-md-2 d-grid">
+                <button type="submit" class="btn btn-cm-gold">Filter</button>
+            </div>
+        </form>
+
+        {% if rows %}
+            <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th>Rank</th>
+                            <th>Player</th>
+                            <th>Rating</th>
+                            <th>Total Games</th>
+                            <th>Wins</th>
+                            <th>Draws / Losses</th>
+                            <th>Win %</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                            <tr>
+                                <td class="fw-bold {% if row.rank <= 3 %}text-warning fs-5{% endif %}">#{{ row.rank }}</td>
+                                <td>
+                                    <a href="{% url 'accounts:profile' username=row.user.username %}" class="d-flex align-items-center gap-2 text-decoration-none">
+                                        {% if row.profile and row.profile.avatar_url %}
+                                            <img src="{{ row.profile.avatar_url }}" alt="{{ row.user.username }}" class="cm-avatar">
+                                        {% else %}
+                                            <div class="cm-avatar-placeholder">{{ row.user.username|slice:":2" }}</div>
+                                        {% endif %}
+                                        <div>
+                                            <div class="fw-semibold">{{ row.user.username }}</div>
+                                            {% if row.profile and row.profile.country %}
+                                                <small class="cm-muted">{{ row.profile.country }}</small>
+                                            {% endif %}
+                                        </div>
+                                    </a>
+                                </td>
+                                <td><span class="badge text-bg-warning fs-6">{{ row.stats.rating }}</span></td>
+                                <td>{{ row.stats.total_games }}</td>
+                                <td class="text-success fw-bold">{{ row.stats.wins }}</td>
+                                <td class="cm-muted">{{ row.stats.draws }}D / {{ row.stats.losses }}L</td>
+                                <td>
+                                    <span class="fw-semibold">{{ row.stats.win_percentage }}%</span>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% if page_obj.has_other_pages %}
+                <nav aria-label="Leaderboard pagination" class="mt-3">
+                    <ul class="pagination justify-content-center mb-0">
+                        {% if page_obj.has_previous %}
+                            <li class="page-item">
+                                <a class="page-link bg-transparent border-secondary text-reset" href="?q={{ search|urlencode }}&sort={{ sort_by }}&page={{ page_obj.previous_page_number }}">Previous</a>
+                            </li>
+                        {% endif %}
+                        <li class="page-item disabled">
+                            <span class="page-link bg-transparent border-secondary cm-muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+                        </li>
+                        {% if page_obj.has_next %}
+                            <li class="page-item">
+                                <a class="page-link bg-transparent border-secondary text-reset" href="?q={{ search|urlencode }}&sort={{ sort_by }}&page={{ page_obj.next_page_number }}">Next</a>
+                            </li>
+                        {% endif %}
+                    </ul>
+                </nav>
+            {% endif %}
+        {% else %}
+            <div class="text-center py-5 cm-muted">
+                No players matched your search.
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

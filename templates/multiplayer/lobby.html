@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% block title %}Online Multiplayer Lobby – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+        <div>
+            <h2 class="fw-bold mb-1"><i class="bi bi-globe2 text-warning me-2"></i>Online Multiplayer Arena</h2>
+            <p class="cm-muted mb-0">Create a private room, challenge friends via invite link, or enter live matchmaking.</p>
+        </div>
+        <button type="button" id="quickMatchBtn" class="btn btn-cm-emerald btn-lg">
+            <i class="bi bi-lightning-fill me-1"></i> Quick Matchmaking
+        </button>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-5">
+            <div class="cm-card p-4 mb-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-plus-square text-warning me-2"></i>Create Chess Room</h5>
+                <form id="createRoomForm">
+                    <div class="row g-3">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold" for="hostColor">Your Color</label>
+                            <select id="hostColor" class="form-select">
+                                <option value="white">White</option>
+                                <option value="black">Black</option>
+                                <option value="random">Random</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold" for="timeControl">Time Control</label>
+                            <select id="timeControl" class="form-select">
+                                <option value="180">3 min (Blitz)</option>
+                                <option value="300">5 min (Blitz)</option>
+                                <option value="600" selected>10 min (Rapid)</option>
+                                <option value="900">15 min (Rapid)</option>
+                                <option value="1800">30 min (Classical)</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold" for="incrementSec">Increment</label>
+                            <select id="incrementSec" class="form-select">
+                                <option value="0">+0 sec</option>
+                                <option value="3">+3 sec</option>
+                                <option value="5" selected>+5 sec</option>
+                                <option value="10">+10 sec</option>
+                            </select>
+                        </div>
+                        <div class="col-6 d-flex flex-column justify-content-end">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="isRated" checked>
+                                <label class="form-check-label small" for="isRated">Rated (ELO)</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="isPublic">
+                                <label class="form-check-label small" for="isPublic">Public Lobby</label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="allowSpectators">
+                                <label class="form-check-label small" for="allowSpectators">Allow Spectators</label>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-cm-gold w-100 mt-4">
+                        <i class="bi bi-door-open-fill me-1"></i> Create &amp; Enter Room
+                    </button>
+                </form>
+            </div>
+
+            <div class="cm-card p-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-key-fill text-success me-2"></i>Join by Room Code</h5>
+                <form id="joinRoomForm" class="d-flex gap-2">
+                    <input type="text" id="joinRoomCode" class="form-control text-uppercase font-monospace" placeholder="Enter 8-char room code" maxlength="12" required>
+                    <button type="submit" class="btn btn-cm-emerald px-4">Join</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="col-lg-7">
+            {% if my_rooms %}
+                <div class="cm-card p-4 mb-4">
+                    <h5 class="fw-bold mb-3"><i class="bi bi-person-badge text-warning me-2"></i>Your Active Rooms</h5>
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0 small">
+                            <thead>
+                                <tr>
+                                    <th>Code</th>
+                                    <th>Players</th>
+                                    <th>Status</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for r in my_rooms %}
+                                    <tr>
+                                        <td class="font-monospace fw-bold">{{ r.room_code }}</td>
+                                        <td>{{ r.host.username }} vs {{ r.guest.username|default:"Waiting..." }}</td>
+                                        <td><span class="badge text-bg-info">{{ r.get_status_display }}</span></td>
+                                        <td class="text-end">
+                                            <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-gold">Resume</a>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% endif %}
+
+            <div class="cm-card p-4 mb-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-broadcast text-success me-2"></i>Open Public Challenges</h5>
+                {% if public_rooms %}
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0 small">
+                            <thead>
+                                <tr>
+                                    <th>Host</th>
+                                    <th>Rating</th>
+                                    <th>Time</th>
+                                    <th>Mode</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for r in public_rooms %}
+                                    <tr>
+                                        <td class="fw-semibold">{{ r.host.username }}</td>
+                                        <td><span class="badge text-bg-warning">{{ r.host.stats.rating }}</span></td>
+                                        <td>{{ r.time_control_seconds|floatformat:0 }}s +{{ r.increment_seconds }}s</td>
+                                        <td>{% if r.is_rated %}Rated{% else %}Casual{% endif %}</td>
+                                        <td class="text-end">
+                                            {% if r.host != user %}
+                                                <button type="button" class="btn btn-sm btn-cm-emerald join-public-btn" data-code="{{ r.room_code }}">
+                                                    Accept Challenge
+                                                </button>
+                                            {% else %}
+                                                <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-outline">Enter</a>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="text-center py-4 cm-muted small">
+                        No open public challenges right now. Create one or click <strong>Quick Matchmaking</strong>!
+                    </div>
+                {% endif %}
+            </div>
+
+            {% if spectate_rooms %}
+                <div class="cm-card p-4">
+                    <h5 class="fw-bold mb-3"><i class="bi bi-eye text-info me-2"></i>Live Matches Open to Spectators</h5>
+                    <div class="d-flex flex-column gap-2">
+                        {% for r in spectate_rooms %}
+                            <div class="d-flex justify-content-between align-items-center border border-secondary rounded p-2">
+                                <span class="small fw-semibold">{{ r.host.username }} vs {{ r.guest.username }}</span>
+                                <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-outline">Spectate</a>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function () {
+    document.getElementById("createRoomForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+            const payload = {
+                host_color: document.getElementById("hostColor").value,
+                time_control_seconds: parseInt(document.getElementById("timeControl").value, 10),
+                increment_seconds: parseInt(document.getElementById("incrementSec").value, 10),
+                is_rated: document.getElementById("isRated").checked,
+                is_public: document.getElementById("isPublic").checked,
+                allow_spectators: document.getElementById("allowSpectators").checked,
+            };
+            const room = await cmFetch("/api/online/rooms/", {
+                method: "POST",
+                body: JSON.stringify(payload),
+            });
+            window.location.href = `/online/room/${room.room_code}/`;
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    });
+
+    async function joinByCode(code) {
+        try {
+            const room = await cmFetch("/api/online/rooms/join/", {
+                method: "POST",
+                body: JSON.stringify({ room_code: code.trim().toUpperCase() }),
+            });
+            window.location.href = `/online/room/${room.room_code}/`;
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    }
+
+    document.getElementById("joinRoomForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const code = document.getElementById("joinRoomCode").value;
+        if (code) joinByCode(code);
+    });
+
+    document.querySelectorAll(".join-public-btn").forEach((btn) => {
+        btn.addEventListener("click", () => joinByCode(btn.dataset.code));
+    });
+
+    document.getElementById("quickMatchBtn").addEventListener("click", async () => {
+        try {
+            const res = await cmFetch("/api/online/matchmaking/", {
+                method: "POST",
+                body: JSON.stringify({ time_control_seconds: 600, increment_seconds: 5 }),
+            });
+            window.location.href = `/online/room/${res.room.room_code}/`;
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    });
+})();
+</script>
+{% endblock %}

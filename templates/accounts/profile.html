@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}{{ profile_user.username }} – Profile | CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="row g-4">
+        <div class="col-lg-4">
+            <div class="cm-card p-4 text-center">
+                <div class="mb-3 d-flex justify-content-center">
+                    {% if profile.avatar_url %}
+                        <img src="{{ profile.avatar_url }}" alt="{{ profile_user.username }}" class="cm-avatar cm-avatar-lg">
+                    {% else %}
+                        <div class="cm-avatar-placeholder cm-avatar-lg">{{ profile_user.username|slice:":2" }}</div>
+                    {% endif %}
+                </div>
+                <h3 class="fw-bold mb-1">
+                    {{ profile_user.username }}
+                    {% if profile.is_online %}
+                        <span class="cm-dot-online ms-1" title="Online"></span>
+                    {% endif %}
+                </h3>
+                <div class="cm-muted small mb-2">
+                    <i class="bi bi-calendar3 me-1"></i>Joined {{ profile_user.date_joined|date:"M d, Y" }}
+                    {% if profile.country %}
+                        &bull; <i class="bi bi-geo-alt me-1"></i>{{ profile.country }}
+                    {% endif %}
+                </div>
+                <div class="d-flex justify-content-center gap-2 mb-3">
+                    <span class="badge text-bg-warning px-3 py-2">ELO {{ stats.rating }}</span>
+                    <span class="badge text-bg-secondary px-3 py-2">Rank #{{ global_rank }}</span>
+                </div>
+                {% if profile.bio %}
+                    <p class="small cm-muted mb-3">{{ profile.bio }}</p>
+                {% endif %}
+                {% if is_owner %}
+                    <div class="d-grid gap-2">
+                        <a href="{% url 'accounts:profile_edit' %}" class="btn btn-cm-gold btn-sm">
+                            <i class="bi bi-pencil-square me-1"></i> Edit Profile &amp; Picture
+                        </a>
+                        <a href="{% url 'accounts:password_change' %}" class="btn btn-cm-outline btn-sm">
+                            <i class="bi bi-key me-1"></i> Change Password
+                        </a>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="col-lg-8">
+            <div class="row g-3 mb-4">
+                <div class="col-6 col-md-3">
+                    <div class="cm-card p-3 text-center">
+                        <div class="small cm-muted">Total Games</div>
+                        <div class="fs-3 fw-bold">{{ stats.total_games }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="cm-card p-3 text-center">
+                        <div class="small cm-muted">Wins / Draws / Losses</div>
+                        <div class="fs-5 fw-bold mt-1">
+                            <span class="text-success">{{ stats.wins }}</span> /
+                            <span class="text-warning">{{ stats.draws }}</span> /
+                            <span class="text-danger">{{ stats.losses }}</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="cm-card p-3 text-center">
+                        <div class="small cm-muted">Win Rate</div>
+                        <div class="fs-3 fw-bold text-success">{{ stats.win_percentage }}%</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="cm-card p-3 text-center">
+                        <div class="small cm-muted">Best Rating</div>
+                        <div class="fs-3 fw-bold text-warning">{{ stats.best_rating }}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="cm-card p-4 mb-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-clock-history text-warning me-2"></i>Recent Completed Matches</h5>
+                {% if recent_games %}
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0 small">
+                            <thead>
+                                <tr>
+                                    <th>Mode</th>
+                                    <th>White</th>
+                                    <th>Black</th>
+                                    <th>Result</th>
+                                    <th>Reason</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for g in recent_games %}
+                                    <tr>
+                                        <td><span class="badge text-bg-secondary">{{ g.get_game_mode_display }}</span></td>
+                                        <td>{{ g.white_player.username|default:"AI / Local" }}</td>
+                                        <td>{{ g.black_player.username|default:"AI / Local" }}</td>
+                                        <td class="fw-bold">{{ g.result }}</td>
+                                        <td class="cm-muted">{{ g.termination_reason|title }}</td>
+                                        <td class="text-end">
+                                            <a href="{% url 'chess_game:game_detail' game_id=g.id %}" class="btn btn-xs btn-cm-outline btn-sm">Review</a>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="text-center py-4 cm-muted small">
+                        No completed matches recorded yet.
+                    </div>
+                {% endif %}
+            </div>
+
+            <div class="cm-card p-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-graph-up text-success me-2"></i>Recent Rating Changes</h5>
+                {% if rating_history %}
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0 small">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Before</th>
+                                    <th>After</th>
+                                    <th>Delta</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for rh in rating_history %}
+                                    <tr>
+                                        <td class="cm-muted">{{ rh.recorded_at|date:"M d, H:i" }}</td>
+                                        <td>{{ rh.rating_before }}</td>
+                                        <td class="fw-bold">{{ rh.rating_after }}</td>
+                                        <td class="{% if rh.delta >= 0 %}text-success{% else %}text-danger{% endif %} fw-bold">
+                                            {% if rh.delta >= 0 %}+{% endif %}{{ rh.delta }}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="text-center py-3 cm-muted small">Play rated online matches to build your ELO rating history.</div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

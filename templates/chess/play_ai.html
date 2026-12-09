@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Play Against Computer – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="row g-4 align-items-start">
+        <div class="col-lg-7">
+            <div class="cm-player-bar mb-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge text-bg-secondary" id="topBadge">AI</span>
+                    <span class="fw-bold" id="topLabel">Computer</span>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <span id="aiThinkingIndicator" class="cm-thinking-pill d-none">
+                        <span class="spinner-border spinner-border-sm"></span> AI thinking...
+                    </span>
+                    <div id="aiCapturedTop" class="d-flex align-items-center gap-1"></div>
+                </div>
+            </div>
+
+            <div class="cm-board-wrapper">
+                <div id="aiChessBoard"></div>
+            </div>
+
+            <div class="cm-player-bar mt-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge text-bg-warning text-dark" id="bottomBadge">YOU</span>
+                    <span class="fw-bold" id="bottomLabel">{{ user.username|default:"Player" }}</span>
+                </div>
+                <div id="aiCapturedBottom" class="d-flex align-items-center gap-1"></div>
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="cm-card p-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h4 class="fw-bold mb-0"><i class="bi bi-cpu-fill text-success me-2"></i>Vs Computer</h4>
+                    <span id="aiStatusBadge" class="badge text-bg-success">Active</span>
+                </div>
+
+                {% if engine_status.stockfish_available %}
+                    <div class="alert alert-success py-2 small mb-3">
+                        <i class="bi bi-check-circle-fill me-1"></i>
+                        <strong>Engine:</strong> {{ engine_status.engine_name }}
+                    </div>
+                {% else %}
+                    <div class="alert alert-warning py-2 small mb-3">
+                        <i class="bi bi-info-circle-fill me-1"></i>
+                        <strong>Stockfish Not Configured:</strong> {{ engine_status.message }}
+                    </div>
+                {% endif %}
+
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1" for="aiDifficulty">Difficulty</label>
+                        <select id="aiDifficulty" class="form-select form-select-sm">
+                            <option value="easy">Easy</option>
+                            <option value="medium" selected>Medium</option>
+                            <option value="hard">Hard</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold mb-1" for="humanColorSelect">Your Color</label>
+                        <select id="humanColorSelect" class="form-select form-select-sm">
+                            <option value="white" selected>Play as White</option>
+                            <option value="black">Play as Black</option>
+                            <option value="random">Random</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="aiResultBanner" class="alert alert-warning d-none mb-3">
+                    <div class="fw-bold" id="aiResultTitle"></div>
+                    <div class="small" id="aiResultDesc"></div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2 mb-4">
+                    <button type="button" id="aiStartBtn" class="btn btn-sm btn-cm-gold">
+                        <i class="bi bi-play-fill me-1"></i>New Match
+                    </button>
+                    <button type="button" id="aiUndoBtn" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-arrow-counterclockwise me-1"></i>Undo
+                    </button>
+                    <button type="button" id="aiFlipBtn" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-arrow-repeat me-1"></i>Flip
+                    </button>
+                    <button type="button" id="aiResignBtn" class="btn btn-sm btn-outline-danger">
+                        <i class="bi bi-flag me-1"></i>Resign
+                    </button>
+                </div>
+
+                <h6 class="fw-bold mb-2">Move History</h6>
+                <div id="aiMovesList" class="cm-moves-list border border-secondary rounded p-2"></div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chessboard.js' %}"></script>
+<script>
+(function () {
+    const initialGameId = "{{ initial_game_id|escapejs }}";
+    let gameId = initialGameId || null;
+    let gameState = null;
+    let aiBusy = false;
+
+    const boardWidget = new ChessBoardWidget(document.getElementById("aiChessBoard"), {
+        orientation: "white",
+        playableColor: "white",
+        onMove: handleHumanMove,
+    });
+
+    function getHumanColor(state) {
+        return state.ai_color === "white" ? "black" : "white";
+    }
+
+    function updateUI(state) {
+        gameState = state;
+        const humanColor = getHumanColor(state);
+        boardWidget.setPlayableColor(aiBusy ? "none" : humanColor);
+        boardWidget.render(state);
+        renderMovesList(document.getElementById("aiMovesList"), state.moves);
+
+        if (boardWidget.orientation === "white") {
+            renderCapturedPieces(document.getElementById("aiCapturedTop"), state.captured_by_black);
+            renderCapturedPieces(document.getElementById("aiCapturedBottom"), state.captured_by_white);
+        } else {
+            renderCapturedPieces(document.getElementById("aiCapturedTop"), state.captured_by_white);
+            renderCapturedPieces(document.getElementById("aiCapturedBottom"), state.captured_by_black);
+        }
+
+        const badge = document.getElementById("aiStatusBadge");
+        const resultBanner = document.getElementById("aiResultBanner");
+
+        if (state.status === "completed") {
+            badge.className = "badge text-bg-secondary";
+            badge.textContent = `Finished (${state.result})`;
+            resultBanner.classList.remove("d-none");
+            const title = state.winner_color === "draw"
+                ? "Game Drawn"
+                : state.winner_color === humanColor ? "You Won!" : "Computer Wins";
+            document.getElementById("aiResultTitle").textContent = `${title} (${state.result})`;
+            document.getElementById("aiResultDesc").textContent = `Reason: ${state.termination_reason.replace(/_/g, " ")}`;
+        } else {
+            resultBanner.classList.add("d-none");
+            badge.className = state.in_check ? "badge text-bg-danger" : "badge text-bg-success";
+            badge.textContent = state.turn === humanColor ? "Your Turn" : "Computer's Turn";
+        }
+    }
+
+    async function requestAIMove() {
+        if (!gameId || !gameState || gameState.status !== "active") return;
+        const humanColor = getHumanColor(gameState);
+        if (gameState.turn === humanColor) return;
+
+        aiBusy = true;
+        document.getElementById("aiThinkingIndicator").classList.remove("d-none");
+        boardWidget.setPlayableColor("none");
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/ai-move/`, { method: "POST" });
+            aiBusy = false;
+            document.getElementById("aiThinkingIndicator").classList.add("d-none");
+            updateUI(data);
+        } catch (err) {
+            aiBusy = false;
+            document.getElementById("aiThinkingIndicator").classList.add("d-none");
+            showToast(err.message, "danger");
+        }
+    }
+
+    async function startAIGame() {
+        const difficulty = document.getElementById("aiDifficulty").value;
+        const playerColor = document.getElementById("humanColorSelect").value;
+        try {
+            const data = await cmFetch("/api/games/", {
+                method: "POST",
+                body: JSON.stringify({
+                    game_mode: "ai",
+                    ai_difficulty: difficulty,
+                    player_color: playerColor,
+                    time_control_seconds: 0,
+                }),
+            });
+            gameId = data.id;
+            const humanColor = getHumanColor(data);
+            boardWidget.setOrientation(humanColor);
+            document.getElementById("topLabel").textContent = `Computer (${difficulty.toUpperCase()})`;
+            document.getElementById("bottomLabel").textContent = `{{ user.username|default:"Player" }} (${humanColor.toUpperCase()})`;
+            updateUI(data);
+            if (data.turn !== humanColor) {
+                await requestAIMove();
+            }
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    }
+
+    async function handleHumanMove(move) {
+        if (!gameId || aiBusy) return;
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/move/`, {
+                method: "POST",
+                body: JSON.stringify(move),
+            });
+            updateUI(data);
+            if (data.status === "active") {
+                await requestAIMove();
+            }
+        } catch (err) {
+            showToast(err.message, "danger");
+            boardWidget.render(gameState);
+        }
+    }
+
+    document.getElementById("aiStartBtn").addEventListener("click", startAIGame);
+    document.getElementById("aiFlipBtn").addEventListener("click", () => {
+        boardWidget.flip();
+        if (gameState) updateUI(gameState);
+    });
+
+    document.getElementById("aiUndoBtn").addEventListener("click", async () => {
+        if (!gameId || aiBusy) return;
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/undo/`, { method: "POST" });
+            updateUI(data);
+            showToast("Last turn undone.", "info");
+        } catch (err) {
+            showToast(err.message, "warning");
+        }
+    });
+
+    document.getElementById("aiResignBtn").addEventListener("click", () => {
+        if (!gameId || !gameState || gameState.status !== "active") return;
+        showConfirmModal({
+            title: "Resign Match",
+            body: "Resign against the computer?",
+            confirmText: "Resign",
+            onConfirm: async () => {
+                try {
+                    const data = await cmFetch(`/api/games/${gameId}/resign/`, { method: "POST" });
+                    updateUI(data);
+                } catch (err) {
+                    showToast(err.message, "danger");
+                }
+            },
+        });
+    });
+
+    (async () => {
+        if (gameId) {
+            try {
+                const data = await cmFetch(`/api/games/${gameId}/`);
+                const humanColor = getHumanColor(data);
+                boardWidget.setOrientation(humanColor);
+                updateUI(data);
+                if (data.status === "active" && data.turn !== humanColor) {
+                    await requestAIMove();
+                }
+                return;
+            } catch (e) {}
+        }
+        await startAIGame();
+    })();
+})();
+</script>
+{% endblock %}

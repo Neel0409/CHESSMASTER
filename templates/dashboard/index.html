@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}Dashboard – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Player Dashboard</h2>
+            <p class="cm-muted mb-0">Welcome back, <span class="text-warning fw-semibold">{{ user.username }}</span> &bull; Rank #{{ global_rank }}</p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{% url 'chess_game:play_local' %}" class="btn btn-cm-outline"><i class="bi bi-grid-3x3 me-1"></i>Local Chess</a>
+            <a href="{% url 'chess_game:play_ai' %}" class="btn btn-cm-emerald"><i class="bi bi-cpu me-1"></i>Vs Computer</a>
+            <a href="{% url 'multiplayer:lobby' %}" class="btn btn-cm-gold"><i class="bi bi-globe2 me-1"></i>Online Arena</a>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="cm-card p-3">
+                <div class="small cm-muted">Current ELO Rating</div>
+                <div class="fs-2 fw-bold text-warning">{{ stats.rating }}</div>
+                <div class="small cm-muted">Peak: {{ stats.best_rating }}</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="cm-card p-3">
+                <div class="small cm-muted">Completed Matches</div>
+                <div class="fs-2 fw-bold">{{ stats.total_games }}</div>
+                <div class="small cm-muted">Online: {{ stats.online_games }} &bull; AI: {{ stats.ai_games }}</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="cm-card p-3">
+                <div class="small cm-muted">Win Rate</div>
+                <div class="fs-2 fw-bold text-success">{{ stats.win_percentage }}%</div>
+                <div class="small cm-muted">{{ stats.wins }}W / {{ stats.draws }}D / {{ stats.losses }}L</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="cm-card p-3">
+                <div class="small cm-muted">Engine Status</div>
+                <div class="fs-6 fw-bold mt-1 {% if engine_status.stockfish_available %}text-success{% else %}text-warning{% endif %}">
+                    {% if engine_status.stockfish_available %}Stockfish Active{% else %}Built-in Engine{% endif %}
+                </div>
+                <div class="small cm-muted">Best Streak: {{ stats.best_streak }}</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-8">
+            <div class="cm-card p-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-clock-history text-warning me-2"></i>Recent Games</h5>
+                {% if recent_games %}
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0 small">
+                            <thead>
+                                <tr>
+                                    <th>Mode</th>
+                                    <th>Matchup</th>
+                                    <th>Status</th>
+                                    <th>Result</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for g in recent_games %}
+                                    <tr>
+                                        <td><span class="badge text-bg-secondary">{{ g.get_game_mode_display }}</span></td>
+                                        <td>
+                                            {{ g.white_player.username|default:"AI / Player 1" }}
+                                            <span class="cm-muted">vs</span>
+                                            {{ g.black_player.username|default:"AI / Player 2" }}
+                                        </td>
+                                        <td>
+                                            {% if g.status == 'active' %}
+                                                <span class="badge text-bg-success">Active</span>
+                                            {% elif g.status == 'completed' %}
+                                                <span class="badge text-bg-primary">Completed</span>
+                                            {% else %}
+                                                <span class="badge text-bg-dark">{{ g.status|title }}</span>
+                                            {% endif %}
+                                        </td>
+                                        <td class="fw-bold">{{ g.result }}</td>
+                                        <td class="text-end">
+                                            {% if g.status == 'active' and g.game_mode == 'local' %}
+                                                <a href="{% url 'chess_game:play_local' %}?game={{ g.id }}" class="btn btn-sm btn-cm-gold">Resume</a>
+                                            {% elif g.status == 'active' and g.game_mode == 'ai' %}
+                                                <a href="{% url 'chess_game:play_ai' %}?game={{ g.id }}" class="btn btn-sm btn-cm-emerald">Resume</a>
+                                            {% else %}
+                                                <a href="{% url 'chess_game:game_detail' game_id=g.id %}" class="btn btn-sm btn-cm-outline">Inspect</a>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <div class="text-center py-4 cm-muted">
+                        You haven't played any matches yet. Start a match above!
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="col-lg-4">
+            <div class="cm-card p-4 mb-4">
+                <h5 class="fw-bold mb-3"><i class="bi bi-door-open text-success me-2"></i>Your Active Rooms</h5>
+                {% if active_rooms %}
+                    <div class="list-group list-group-flush">
+                        {% for r in active_rooms %}
+                            <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="list-group-item list-group-item-action bg-transparent text-reset border-secondary d-flex justify-content-between align-items-center px-0">
+                                <div>
+                                    <div class="fw-bold font-monospace">{{ r.room_code }}</div>
+                                    <small class="cm-muted">{{ r.get_status_display }}</small>
+                                </div>
+                                <span class="btn btn-sm btn-cm-gold">Enter</span>
+                            </a>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <p class="cm-muted small mb-3">No active online rooms right now.</p>
+                    <a href="{% url 'multiplayer:lobby' %}" class="btn btn-sm btn-cm-gold w-100">Go to Online Lobby</a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

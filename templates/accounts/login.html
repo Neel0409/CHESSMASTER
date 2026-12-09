@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Login – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+    <div class="row justify-content-center">
+        <div class="col-md-6 col-lg-5">
+            <div class="cm-card p-4 p-md-5">
+                <div class="text-center mb-4">
+                    <div class="fs-1 text-warning"><i class="bi bi-shield-lock"></i></div>
+                    <h2 class="fw-bold mb-1">Welcome Back</h2>
+                    <p class="cm-muted small mb-0">Sign in to join online rooms, track your ELO, and view statistics.</p>
+                </div>
+                <form method="post" novalidate>
+                    {% csrf_token %}
+                    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+                    {% if form.non_field_errors %}
+                        <div class="alert alert-danger py-2 small">{{ form.non_field_errors }}</div>
+                    {% endif %}
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ form.username.id_for_label }}">Username</label>
+                        {{ form.username }}
+                        {% if form.username.errors %}<div class="text-danger small mt-1">{{ form.username.errors }}</div>{% endif %}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold" for="{{ form.password.id_for_label }}">Password</label>
+                        {{ form.password }}
+                        {% if form.password.errors %}<div class="text-danger small mt-1">{{ form.password.errors }}</div>{% endif %}
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mb-4 small">
+                        <a href="{% url 'accounts:password_reset' %}" class="text-decoration-none">Forgot password?</a>
+                        <a href="{% url 'accounts:register' %}" class="text-decoration-none">Create account</a>
+                    </div>
+                    <button type="submit" class="btn btn-cm-gold w-100 py-2">
+                        <i class="bi bi-box-arrow-in-right me-1"></i> Sign In
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

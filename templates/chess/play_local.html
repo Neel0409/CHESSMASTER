@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Play Local Chess – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="row g-4 align-items-start">
+        <div class="col-lg-7">
+            <div class="cm-player-bar mb-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge text-bg-dark border border-secondary">BLACK</span>
+                    <span class="fw-bold" id="topPlayerLabel">Player 2 (Black)</span>
+                </div>
+                <div id="capturedByBlack" class="d-flex align-items-center gap-1"></div>
+            </div>
+
+            <div class="cm-board-wrapper">
+                <div id="localChessBoard"></div>
+            </div>
+
+            <div class="cm-player-bar mt-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge text-bg-light text-dark">WHITE</span>
+                    <span class="fw-bold" id="bottomPlayerLabel">Player 1 (White)</span>
+                </div>
+                <div id="capturedByWhite" class="d-flex align-items-center gap-1"></div>
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="cm-card p-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h4 class="fw-bold mb-0"><i class="bi bi-people-fill text-warning me-2"></i>Pass &amp; Play</h4>
+                    <span id="localStatusBadge" class="badge text-bg-success">White's Turn</span>
+                </div>
+
+                <div id="localResultBanner" class="alert alert-warning d-none mb-3">
+                    <div class="fw-bold" id="localResultTitle"></div>
+                    <div class="small" id="localResultDesc"></div>
+                </div>
+
+                <div id="localDrawBanner" class="alert alert-info d-none mb-3">
+                    <div class="small fw-semibold mb-2" id="localDrawMsg">Draw offered.</div>
+                    <div class="d-flex gap-2">
+                        <button type="button" id="acceptDrawBtn" class="btn btn-sm btn-success">Accept Draw</button>
+                        <button type="button" id="declineDrawBtn" class="btn btn-sm btn-outline-secondary">Decline</button>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2 mb-4">
+                    <button type="button" id="flipBoardBtn" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-arrow-repeat me-1"></i>Flip Board
+                    </button>
+                    <button type="button" id="undoMoveBtn" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-arrow-counterclockwise me-1"></i>Undo
+                    </button>
+                    <button type="button" id="offerDrawBtn" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-handshake me-1"></i>Offer Draw
+                    </button>
+                    <button type="button" id="resignBtn" class="btn btn-sm btn-outline-danger">
+                        <i class="bi bi-flag me-1"></i>Resign
+                    </button>
+                    <button type="button" id="restartGameBtn" class="btn btn-sm btn-cm-gold">
+                        <i class="bi bi-plus-circle me-1"></i>Restart
+                    </button>
+                </div>
+
+                <h6 class="fw-bold mb-2">Move History</h6>
+                <div id="localMovesList" class="cm-moves-list border border-secondary rounded p-2 mb-3"></div>
+
+                <div class="small cm-muted">
+                    Click or drag pieces to move. All FIDE rules including castling, en passant, 3-fold repetition, and promotion are validated by the backend chess engine.
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chessboard.js' %}"></script>
+<script>
+(function () {
+    const initialGameId = "{{ initial_game_id|escapejs }}";
+    let gameId = initialGameId || null;
+    let gameState = null;
+
+    const boardWidget = new ChessBoardWidget(document.getElementById("localChessBoard"), {
+        orientation: "white",
+        playableColor: "both",
+        onMove: handleMove,
+    });
+
+    function updateUI(state) {
+        gameState = state;
+        boardWidget.render(state);
+        renderMovesList(document.getElementById("localMovesList"), state.moves);
+        renderCapturedPieces(document.getElementById("capturedByWhite"), state.captured_by_white);
+        renderCapturedPieces(document.getElementById("capturedByBlack"), state.captured_by_black);
+
+        const badge = document.getElementById("localStatusBadge");
+        const resultBanner = document.getElementById("localResultBanner");
+        const drawBanner = document.getElementById("localDrawBanner");
+
+        if (state.status === "completed") {
+            badge.className = "badge text-bg-secondary";
+            badge.textContent = `Finished (${state.result})`;
+            resultBanner.classList.remove("d-none");
+            const title = state.winner_color === "draw"
+                ? "Game Drawn"
+                : `${state.winner_color.toUpperCase()} Wins!`;
+            document.getElementById("localResultTitle").textContent = `${title} (${state.result})`;
+            document.getElementById("localResultDesc").textContent = `Reason: ${state.termination_reason.replace(/_/g, " ")}`;
+            drawBanner.classList.add("d-none");
+        } else {
+            resultBanner.classList.add("d-none");
+            badge.className = state.in_check ? "badge text-bg-danger" : "badge text-bg-success";
+            badge.textContent = state.in_check
+                ? `${state.turn.toUpperCase()} IN CHECK`
+                : `${state.turn.toUpperCase()}'s Turn`;
+
+            if (state.draw_offered_by) {
+                drawBanner.classList.remove("d-none");
+                document.getElementById("localDrawMsg").textContent =
+                    `${state.draw_offered_by.toUpperCase()} offered a draw.`;
+            } else {
+                drawBanner.classList.add("d-none");
+            }
+        }
+    }
+
+    async function startNewGame() {
+        try {
+            const data = await cmFetch("/api/games/", {
+                method: "POST",
+                body: JSON.stringify({ game_mode: "local", time_control_seconds: 0 }),
+            });
+            gameId = data.id;
+            updateUI(data);
+            showToast("New local chess game started.", "success");
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    }
+
+    async function loadOrStart() {
+        if (gameId) {
+            try {
+                const data = await cmFetch(`/api/games/${gameId}/`);
+                updateUI(data);
+                return;
+            } catch (e) {
+                // fallback to starting a fresh game
+            }
+        }
+        await startNewGame();
+    }
+
+    async function handleMove(move) {
+        if (!gameId) return;
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/move/`, {
+                method: "POST",
+                body: JSON.stringify(move),
+            });
+            updateUI(data);
+        } catch (err) {
+            showToast(err.message, "danger");
+            boardWidget.render(gameState);
+        }
+    }
+
+    document.getElementById("flipBoardBtn").addEventListener("click", () => boardWidget.flip());
+
+    document.getElementById("undoMoveBtn").addEventListener("click", async () => {
+        if (!gameId) return;
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/undo/`, { method: "POST" });
+            updateUI(data);
+            showToast("Move undone.", "info");
+        } catch (err) {
+            showToast(err.message, "warning");
+        }
+    });
+
+    document.getElementById("offerDrawBtn").addEventListener("click", async () => {
+        if (!gameId || !gameState || gameState.status !== "active") return;
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/offer-draw/`, {
+                method: "POST",
+                body: JSON.stringify({ color: gameState.turn }),
+            });
+            updateUI(data);
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    });
+
+    document.getElementById("acceptDrawBtn").addEventListener("click", async () => {
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/accept-draw/`, {
+                method: "POST",
+                body: JSON.stringify({ accept: true }),
+            });
+            updateUI(data);
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    });
+
+    document.getElementById("declineDrawBtn").addEventListener("click", async () => {
+        try {
+            const data = await cmFetch(`/api/games/${gameId}/accept-draw/`, {
+                method: "POST",
+                body: JSON.stringify({ accept: false }),
+            });
+            updateUI(data);
+        } catch (err) {
+            showToast(err.message, "danger");
+        }
+    });
+
+    document.getElementById("resignBtn").addEventListener("click", () => {
+        if (!gameId || !gameState || gameState.status !== "active") return;
+        showConfirmModal({
+            title: "Resign Game",
+            body: `${gameState.turn.toUpperCase()} will resign this match. Continue?`,
+            confirmText: "Resign",
+            onConfirm: async () => {
+                try {
+                    const data = await cmFetch(`/api/games/${gameId}/resign/`, {
+                        method: "POST",
+                        body: JSON.stringify({ color: gameState.turn }),
+                    });
+                    updateUI(data);
+                } catch (err) {
+                    showToast(err.message, "danger");
+                }
+            },
+        });
+    });
+
+    document.getElementById("restartGameBtn").addEventListener("click", () => {
+        showConfirmModal({
+            title: "Restart Match",
+            body: "Start a fresh local chess match?",
+            confirmText: "Restart",
+            confirmClass: "btn-warning",
+            onConfirm: startNewGame,
+        });
+    });
+
+    loadOrStart();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Match Review – CHESSMASTER{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <div class="cm-player-bar mb-2">
+                <span class="fw-bold">Black: {{ game.black_player.username|default:"AI / Player 2" }}</span>
+                <div id="detailCapturedBlack" class="d-flex gap-1"></div>
+            </div>
+            <div class="cm-board-wrapper">
+                <div id="detailBoard"></div>
+            </div>
+            <div class="cm-player-bar mt-2">
+                <span class="fw-bold">White: {{ game.white_player.username|default:"AI / Player 1" }}</span>
+                <div id="detailCapturedWhite" class="d-flex gap-1"></div>
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="cm-card p-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h4 class="fw-bold mb-0">Match Summary</h4>
+                    <span class="badge text-bg-warning">{{ game.result }}</span>
+                </div>
+                <p class="small cm-muted mb-3">
+                    Mode: <strong>{{ game.get_game_mode_display }}</strong> &bull;
+                    Status: <strong>{{ game.get_status_display }}</strong>
+                    {% if game.termination_reason %}
+                        &bull; Reason: <strong>{{ game.termination_reason|title }}</strong>
+                    {% endif %}
+                </p>
+
+                <div class="d-flex gap-2 mb-3">
+                    <button id="detailFlipBtn" type="button" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-arrow-repeat me-1"></i>Flip Board
+                    </button>
+                    <button id="copyPgnBtn" type="button" class="btn btn-sm btn-cm-outline">
+                        <i class="bi bi-clipboard me-1"></i>Copy PGN
+                    </button>
+                </div>
+
+                <h6 class="fw-bold mb-2">Moves</h6>
+                <div id="detailMovesList" class="cm-moves-list border border-secondary rounded p-2 mb-3"></div>
+
+                <h6 class="fw-bold mb-1">PGN</h6>
+                <textarea id="pgnOutput" class="form-control form-control-sm font-monospace" rows="4" readonly>{{ game.pgn_text }}</textarea>
+            </div>
+        </div>
+    </div>
+</div>
+{{ game_payload|json_script:"game-payload-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/chessboard.js' %}"></script>
+<script>
+(function () {
+    const payload = JSON.parse(document.getElementById("game-payload-data").textContent);
+    const board = new ChessBoardWidget(document.getElementById("detailBoard"), {
+        orientation: "white",
+        playableColor: "none",
+    });
+    board.render(payload);
+    renderMovesList(document.getElementById("detailMovesList"), payload.moves);
+    renderCapturedPieces(document.getElementById("detailCapturedWhite"), payload.captured_by_white);
+    renderCapturedPieces(document.getElementById("detailCapturedBlack"), payload.captured_by_black);
+
+    document.getElementById("detailFlipBtn").addEventListener("click", () => board.flip());
+    document.getElementById("copyPgnBtn").addEventListener("click", async () => {
+        const text = document.getElementById("pgnOutput").value;
+        await navigator.clipboard.writeText(text);
+        showToast("PGN copied to clipboard.", "success");
+    });
+})();
+</script>
+{% endblock %}

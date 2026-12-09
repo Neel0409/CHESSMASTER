@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}CHESSMASTER – Ultimate Chess Arena{% endblock %}
+
+{% block content %}
+<section class="cm-hero">
+    <div class="container">
+        <div class="row align-items-center gy-4">
+            <div class="col-lg-7">
+                <span class="badge rounded-pill px-3 py-2 mb-3" style="background: var(--cm-gold-soft); color: var(--cm-gold);">
+                    <i class="bi bi-lightning-charge-fill me-1"></i> Real-Time Chess &bull; Server-Validated Rules
+                </span>
+                <h1 class="display-4 fw-bold mb-3">
+                    CHESSMASTER
+                    <span class="d-block fs-3 fw-normal cm-muted mt-1">Master Every Move in the Ultimate Chess Arena</span>
+                </h1>
+                <p class="lead cm-muted mb-4">
+                    Challenge our adaptive chess AI, play pass-and-play locally, or compete live in rated online rooms with real-time WebSocket synchronization and global ELO rankings.
+                </p>
+                <div class="d-flex flex-wrap gap-3">
+                    <a href="{% url 'chess_game:play_local' %}" class="btn btn-cm-gold btn-lg px-4">
+                        <i class="bi bi-play-fill me-1"></i> Play Now
+                    </a>
+                    <a href="{% url 'chess_game:play_ai' %}" class="btn btn-cm-emerald btn-lg px-4">
+                        <i class="bi bi-cpu me-1"></i> Play with Computer
+                    </a>
+                    <a href="{% url 'multiplayer:lobby' %}" class="btn btn-cm-outline btn-lg px-4">
+                        <i class="bi bi-globe2 me-1"></i> Play Online
+                    </a>
+                </div>
+            </div>
+            <div class="col-lg-5">
+                <div class="cm-card p-4">
+                    <h5 class="fw-bold mb-3"><i class="bi bi-activity text-warning me-2"></i>Live Arena Metrics</h5>
+                    <div class="row g-3">
+                        <div class="col-6">
+                            <div class="cm-stat-pill">
+                                <div class="small cm-muted">Registered Players</div>
+                                <div class="fs-3 fw-bold">{{ total_players }}</div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="cm-stat-pill">
+                                <div class="small cm-muted">Completed Matches</div>
+                                <div class="fs-3 fw-bold">{{ total_completed_matches }}</div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="cm-stat-pill">
+                                <div class="small cm-muted">Online Now</div>
+                                <div class="fs-3 fw-bold text-success">
+                                    <span class="cm-dot-online me-1"></span>{{ online_players }}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-6">
+                            <div class="cm-stat-pill">
+                                <div class="small cm-muted">Rules Engine</div>
+                                <div class="fs-5 fw-bold text-warning mt-1">100% Legal</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="py-5">
+    <div class="container">
+        <div class="text-center mb-4">
+            <h2 class="fw-bold">Built for Every Kind of Player</h2>
+            <p class="cm-muted">Complete FIDE chess rules, real-time rooms, ELO progression, and analytics.</p>
+        </div>
+        <div class="row g-4">
+            <div class="col-md-6 col-lg-4">
+                <a href="{% url 'chess_game:play_ai' %}" class="text-decoration-none">
+                    <div class="cm-card cm-card-hover p-4 h-100">
+                        <div class="fs-2 text-warning mb-2"><i class="bi bi-cpu"></i></div>
+                        <h5 class="fw-bold">Play Against AI</h5>
+                        <p class="cm-muted mb-0">Battle Stockfish (when configured) or our built-in search engine across Easy, Medium, and Hard levels.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <a href="{% url 'chess_game:play_local' %}" class="text-decoration-none">
+                    <div class="cm-card cm-card-hover p-4 h-100">
+                        <div class="fs-2 text-success mb-2"><i class="bi bi-people"></i></div>
+                        <h5 class="fw-bold">Play with Friends</h5>
+                        <p class="cm-muted mb-0">Same-device pass-and-play with board flipping, legal move hints, castling, en passant, and promotion.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <a href="{% url 'multiplayer:lobby' %}" class="text-decoration-none">
+                    <div class="cm-card cm-card-hover p-4 h-100">
+                        <div class="fs-2 text-info mb-2"><i class="bi bi-door-open"></i></div>
+                        <h5 class="fw-bold">Private Chess Rooms</h5>
+                        <p class="cm-muted mb-0">Generate unique room codes, share invite links, or jump into instant random matchmaking via WebSockets.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <a href="{% if user.is_authenticated %}{% url 'dashboard:index' %}{% else %}{% url 'accounts:login' %}{% endif %}" class="text-decoration-none">
+                    <div class="cm-card cm-card-hover p-4 h-100">
+                        <div class="fs-2 text-warning mb-2"><i class="bi bi-clock-history"></i></div>
+                        <h5 class="fw-bold">Match History</h5>
+                        <p class="cm-muted mb-0">Inspect completed games move-by-move with full PGN exports, final positions, and match outcomes.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <a href="{% url 'leaderboard:index' %}" class="text-decoration-none">
+                    <div class="cm-card cm-card-hover p-4 h-100">
+                        <div class="fs-2 text-success mb-2"><i class="bi bi-trophy"></i></div>
+                        <h5 class="fw-bold">Global Leaderboard</h5>
+                        <p class="cm-muted mb-0">Climb the ELO ladder in rated multiplayer matches and compare wins, win rates, and peak ratings.</p>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-6 col-lg-4">
+                <a href="{% if user.is_authenticated %}{% url 'accounts:profile' username=user.username %}{% else %}{% url 'accounts:register' %}{% endif %}" class="text-decoration-none">
+                    <div class="cm-card cm-card-hover p-4 h-100">
+                        <div class="fs-2 text-primary mb-2"><i class="bi bi-graph-up-arrow"></i></div>
+                        <h5 class="fw-bold">Player Statistics</h5>
+                        <p class="cm-muted mb-0">Track total matches, win streaks, peak ELO rating, and rating progression over time.</p>
+                    </div>
+                </a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="pb-5">
+    <div class="container">
+        <div class="cm-card p-4">
+            <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                <h4 class="fw-bold mb-0"><i class="bi bi-award text-warning me-2"></i>Top Leaderboard Players</h4>
+                <a href="{% url 'leaderboard:index' %}" class="btn btn-sm btn-cm-outline">View Full Leaderboard</a>
+            </div>
+            {% if top_players %}
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Player</th>
+                                <th>Rating</th>
+                                <th>Games</th>
+                                <th>Wins</th>
+                                <th>Win %</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in top_players %}
+                                <tr>
+                                    <td class="fw-bold text-warning">{{ forloop.counter }}</td>
+                                    <td>
+                                        <a href="{% url 'accounts:profile' username=item.user.username %}" class="text-decoration-none fw-semibold">
+                                            {{ item.user.username }}
+                                        </a>
+                                    </td>
+                                    <td><span class="badge text-bg-warning">{{ item.rating }}</span></td>
+                                    <td>{{ item.total_games }}</td>
+                                    <td class="text-success fw-semibold">{{ item.wins }}</td>
+                                    <td>{{ item.win_percentage }}%</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <div class="text-center py-4 cm-muted">
+                    No players ranked yet. <a href="{% url 'accounts:register' %}">Create an account</a> to claim #1!
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</section>
+{% endblock %}
