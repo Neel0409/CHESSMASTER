@@ -8,7 +8,7 @@
             <div class="cm-card p-4 text-center">
                 <div class="mb-3 d-flex justify-content-center">
                     {% if profile.avatar_url %}
-                        <img src="{{ profile.avatar_url }}" alt="{{ profile_user.username }}" class="cm-avatar cm-avatar-lg">
+                        <img src="{{ profile.avatar_url }}" alt="{{ profile_user.username }}" width="96" height="96" decoding="async" class="cm-avatar cm-avatar-lg">
                     {% else %}
                         <div class="cm-avatar-placeholder cm-avatar-lg">{{ profile_user.username|slice:":2" }}</div>
                     {% endif %}

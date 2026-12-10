@@ -7,11 +7,11 @@
     <div class="row g-4 align-items-start">
         <div class="col-lg-7">
             <div class="cm-player-bar mb-2">
-                <div class="d-flex align-items-center gap-2">
-                    <span class="badge text-bg-dark border border-secondary">BLACK</span>
-                    <span class="fw-bold" id="topPlayerLabel">Player 2 (Black)</span>
+                <div class="cm-player-identity">
+                    <span class="badge text-bg-dark border border-secondary flex-shrink-0">BLACK</span>
+                    <span class="fw-bold cm-player-name" id="topPlayerLabel">Player 2 (Black)</span>
                 </div>
-                <div id="capturedByBlack" class="d-flex align-items-center gap-1"></div>
+                <div id="capturedByBlack" class="cm-captured-strip"></div>
             </div>
 
             <div class="cm-board-wrapper">
@@ -19,11 +19,11 @@
             </div>
 
             <div class="cm-player-bar mt-2">
-                <div class="d-flex align-items-center gap-2">
-                    <span class="badge text-bg-light text-dark">WHITE</span>
-                    <span class="fw-bold" id="bottomPlayerLabel">Player 1 (White)</span>
+                <div class="cm-player-identity">
+                    <span class="badge text-bg-light text-dark flex-shrink-0">WHITE</span>
+                    <span class="fw-bold cm-player-name" id="bottomPlayerLabel">Player 1 (White)</span>
                 </div>
-                <div id="capturedByWhite" class="d-flex align-items-center gap-1"></div>
+                <div id="capturedByWhite" class="cm-captured-strip"></div>
             </div>
         </div>
 
@@ -92,41 +92,43 @@
     });
 
     function updateUI(state) {
-        gameState = state;
-        boardWidget.render(state);
-        renderMovesList(document.getElementById("localMovesList"), state.moves);
-        renderCapturedPieces(document.getElementById("capturedByWhite"), state.captured_by_white);
-        renderCapturedPieces(document.getElementById("capturedByBlack"), state.captured_by_black);
+        preserveScroll(() => {
+            gameState = state;
+            boardWidget.render(state);
+            renderMovesList(document.getElementById("localMovesList"), state.moves);
+            renderCapturedPieces(document.getElementById("capturedByWhite"), state.captured_by_white);
+            renderCapturedPieces(document.getElementById("capturedByBlack"), state.captured_by_black);
 
-        const badge = document.getElementById("localStatusBadge");
-        const resultBanner = document.getElementById("localResultBanner");
-        const drawBanner = document.getElementById("localDrawBanner");
+            const badge = document.getElementById("localStatusBadge");
+            const resultBanner = document.getElementById("localResultBanner");
+            const drawBanner = document.getElementById("localDrawBanner");
 
-        if (state.status === "completed") {
-            badge.className = "badge text-bg-secondary";
-            badge.textContent = `Finished (${state.result})`;
-            resultBanner.classList.remove("d-none");
-            const title = state.winner_color === "draw"
-                ? "Game Drawn"
-                : `${state.winner_color.toUpperCase()} Wins!`;
-            document.getElementById("localResultTitle").textContent = `${title} (${state.result})`;
-            document.getElementById("localResultDesc").textContent = `Reason: ${state.termination_reason.replace(/_/g, " ")}`;
-            drawBanner.classList.add("d-none");
-        } else {
-            resultBanner.classList.add("d-none");
-            badge.className = state.in_check ? "badge text-bg-danger" : "badge text-bg-success";
-            badge.textContent = state.in_check
-                ? `${state.turn.toUpperCase()} IN CHECK`
-                : `${state.turn.toUpperCase()}'s Turn`;
-
-            if (state.draw_offered_by) {
-                drawBanner.classList.remove("d-none");
-                document.getElementById("localDrawMsg").textContent =
-                    `${state.draw_offered_by.toUpperCase()} offered a draw.`;
-            } else {
+            if (state.status === "completed") {
+                badge.className = "badge text-bg-secondary";
+                badge.textContent = `Finished (${state.result})`;
+                resultBanner.classList.remove("d-none");
+                const title = state.winner_color === "draw"
+                    ? "Game Drawn"
+                    : `${state.winner_color.toUpperCase()} Wins!`;
+                document.getElementById("localResultTitle").textContent = `${title} (${state.result})`;
+                document.getElementById("localResultDesc").textContent = `Reason: ${state.termination_reason.replace(/_/g, " ")}`;
                 drawBanner.classList.add("d-none");
+            } else {
+                resultBanner.classList.add("d-none");
+                badge.className = state.in_check ? "badge text-bg-danger" : "badge text-bg-success";
+                badge.textContent = state.in_check
+                    ? `${state.turn.toUpperCase()} IN CHECK`
+                    : `${state.turn.toUpperCase()}'s Turn`;
+
+                if (state.draw_offered_by) {
+                    drawBanner.classList.remove("d-none");
+                    document.getElementById("localDrawMsg").textContent =
+                        `${state.draw_offered_by.toUpperCase()} offered a draw.`;
+                } else {
+                    drawBanner.classList.add("d-none");
+                }
             }
-        }
+        });
     }
 
     async function startNewGame() {
@@ -172,15 +174,17 @@
 
     document.getElementById("flipBoardBtn").addEventListener("click", () => boardWidget.flip());
 
-    document.getElementById("undoMoveBtn").addEventListener("click", async () => {
+    document.getElementById("undoMoveBtn").addEventListener("click", async function () {
         if (!gameId) return;
-        try {
-            const data = await cmFetch(`/api/games/${gameId}/undo/`, { method: "POST" });
-            updateUI(data);
-            showToast("Move undone.", "info");
-        } catch (err) {
-            showToast(err.message, "warning");
-        }
+        await withButtonLock(this, async () => {
+            try {
+                const data = await cmFetch(`/api/games/${gameId}/undo/`, { method: "POST" });
+                updateUI(data);
+                showToast("Move undone.", "info");
+            } catch (err) {
+                showToast(err.message, "warning");
+            }
+        });
     });
 
     document.getElementById("offerDrawBtn").addEventListener("click", async () => {

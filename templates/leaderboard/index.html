@@ -52,7 +52,7 @@
                                 <td>
                                     <a href="{% url 'accounts:profile' username=row.user.username %}" class="d-flex align-items-center gap-2 text-decoration-none">
                                         {% if row.profile and row.profile.avatar_url %}
-                                            <img src="{{ row.profile.avatar_url }}" alt="{{ row.user.username }}" class="cm-avatar">
+                                            <img src="{{ row.profile.avatar_url }}" alt="{{ row.user.username }}" width="42" height="42" loading="lazy" decoding="async" class="cm-avatar">
                                         {% else %}
                                             <div class="cm-avatar-placeholder">{{ row.user.username|slice:":2" }}</div>
                                         {% endif %}

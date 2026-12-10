@@ -14,7 +14,19 @@ from rest_framework.views import APIView
 
 from .models import ChessRoom, GameInvitation
 from .serializers import ChessRoomSerializer, CreateRoomSerializer, JoinRoomSerializer
-from .services import create_room, find_or_create_matchmaking, join_room, leave_room
+from .services import (
+    _close_waiting_rooms_queryset,
+    cancel_room,
+    clear_old_rooms,
+    create_room,
+    expire_stale_rooms,
+    find_or_create_matchmaking,
+    get_open_public_challenges,
+    get_user_active_rooms,
+    is_room_expired,
+    join_room,
+    leave_room,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,28 +60,39 @@ def _can_view_room(user, room: ChessRoom) -> bool:
     return False
 
 
+def _serialize_lobby_room(room: ChessRoom, current_user) -> dict:
+    host_rating = 1200
+    if hasattr(room.host, "stats") and room.host.stats:
+        host_rating = room.host.stats.rating
+    return {
+        "room_code": room.room_code,
+        "status": room.status,
+        "status_display": room.get_status_display(),
+        "host": room.host.username,
+        "guest": room.guest.username if room.guest else None,
+        "host_rating": host_rating,
+        "is_public": room.is_public,
+        "is_rated": room.is_rated,
+        "time_control_seconds": room.time_control_seconds,
+        "increment_seconds": room.increment_seconds,
+        "is_owner": room.host_id == current_user.id,
+        "can_cancel": (
+            room.host_id == current_user.id
+            and room.status == ChessRoom.Status.WAITING
+            and room.guest_id is None
+        ),
+        "created_at": room.created_at.isoformat(),
+    }
+
+
 # -------------------- Web Page Views --------------------
 
 
 @login_required
 def lobby_view(request):
-    public_rooms = (
-        ChessRoom.objects.filter(
-            status=ChessRoom.Status.WAITING,
-            is_public=True,
-            guest__isnull=True,
-        )
-        .select_related("host", "host__stats")
-        .order_by("-created_at")[:20]
-    )
-    my_rooms = (
-        ChessRoom.objects.filter(
-            Q(host=request.user) | Q(guest=request.user),
-            status__in=[ChessRoom.Status.WAITING, ChessRoom.Status.PLAYING],
-        )
-        .select_related("host", "guest", "game")
-        .order_by("-created_at")[:10]
-    )
+    expire_stale_rooms()
+    public_rooms = get_open_public_challenges(request.user)[:20]
+    my_rooms = get_user_active_rooms(request.user)[:15]
     spectate_rooms = (
         ChessRoom.objects.filter(
             status=ChessRoom.Status.PLAYING,
@@ -87,6 +110,12 @@ def lobby_view(request):
             "public_rooms": public_rooms,
             "my_rooms": my_rooms,
             "spectate_rooms": spectate_rooms,
+            "has_cancellable_rooms": any(
+                r.host_id == request.user.id
+                and r.status == ChessRoom.Status.WAITING
+                and r.guest_id is None
+                for r in my_rooms
+            ),
         },
     )
 
@@ -97,6 +126,17 @@ def room_view(request, room_code):
     room = get_object_or_404(
         ChessRoom.objects.select_related("host", "guest", "game"), room_code=code
     )
+
+    if is_room_expired(room):
+        _close_waiting_rooms_queryset(
+            ChessRoom.objects.filter(pk=room.pk), reason="expired"
+        )
+        messages.warning(request, "This room has expired because no opponent joined in time.")
+        return redirect("multiplayer:lobby")
+
+    if room.status == ChessRoom.Status.CLOSED:
+        messages.warning(request, "This room has been cancelled or closed.")
+        return redirect("multiplayer:lobby")
 
     # Auto-join if arriving directly via room link while waiting and not host
     if (
@@ -124,8 +164,7 @@ def room_view(request, room_code):
         player_role = "spectator"
 
     invite = room.invitations.order_by("-created_at").first()
-    invite_url = ""
-    if invite:
+    if invite and invite.status == GameInvitation.Status.PENDING:
         invite_url = request.build_absolute_uri(f"/online/invite/{invite.invite_token}/")
     else:
         invite_url = request.build_absolute_uri(f"/online/room/{room.room_code}/?join=1")
@@ -144,20 +183,30 @@ def room_view(request, room_code):
 @login_required
 def join_invite_view(request, token):
     invitation = get_object_or_404(
-        GameInvitation.objects.select_related("room"), invite_token=token
+        GameInvitation.objects.select_related("room", "room__game"), invite_token=token
     )
     room = invitation.room
-    if room.status == ChessRoom.Status.CLOSED:
-        messages.error(request, "This room has been closed.")
+
+    if is_room_expired(room):
+        _close_waiting_rooms_queryset(
+            ChessRoom.objects.filter(pk=room.pk), reason="expired"
+        )
+        messages.error(request, "This room invitation has expired.")
+        return redirect("multiplayer:lobby")
+
+    if (
+        room.status == ChessRoom.Status.CLOSED
+        or invitation.status in (GameInvitation.Status.EXPIRED, GameInvitation.Status.DECLINED)
+    ):
+        messages.error(request, "This room invitation is no longer valid.")
         return redirect("multiplayer:lobby")
 
     if request.user not in (room.host, room.guest):
+        if invitation.status == GameInvitation.Status.ACCEPTED or room.status != ChessRoom.Status.WAITING:
+            messages.error(request, "This invitation has already been used or the room is full.")
+            return redirect("multiplayer:lobby")
         try:
             room = join_room(room.room_code, request.user)
-            if invitation.status == GameInvitation.Status.PENDING:
-                invitation.status = GameInvitation.Status.ACCEPTED
-                invitation.responded_at = timezone.now()
-                invitation.save(update_fields=["status", "responded_at"])
             _notify_room_group(room.room_code, "player_joined", request.user.username)
         except ValueError as exc:
             messages.error(request, str(exc))
@@ -169,28 +218,54 @@ def join_invite_view(request, token):
 # -------------------- REST API Views --------------------
 
 
+class LobbyAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        expire_stale_rooms()
+        my_rooms = get_user_active_rooms(request.user)[:15]
+        public_rooms = get_open_public_challenges(request.user)[:20]
+        spectate_rooms = (
+            ChessRoom.objects.filter(
+                status=ChessRoom.Status.PLAYING,
+                allow_spectators=True,
+            )
+            .exclude(Q(host=request.user) | Q(guest=request.user))
+            .select_related("host", "guest")
+            .order_by("-created_at")[:10]
+        )
+        return Response(
+            {
+                "my_rooms": [_serialize_lobby_room(r, request.user) for r in my_rooms],
+                "public_rooms": [_serialize_lobby_room(r, request.user) for r in public_rooms],
+                "spectate_rooms": [_serialize_lobby_room(r, request.user) for r in spectate_rooms],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class RoomListCreateAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "room_create"
 
     def get(self, request):
-        rooms = (
-            ChessRoom.objects.filter(
-                Q(status=ChessRoom.Status.WAITING, is_public=True)
-                | Q(host=request.user)
-                | Q(guest=request.user)
-            )
-            .select_related("host", "guest", "game")
-            .distinct()
-            .order_by("-created_at")[:30]
-        )
+        expire_stale_rooms()
+        my_rooms = get_user_active_rooms(request.user)[:20]
+        public_rooms = get_open_public_challenges(request.user)[:20]
+        seen = set()
+        combined = []
+        for r in list(my_rooms) + list(public_rooms):
+            if r.id not in seen:
+                seen.add(r.id)
+                combined.append(r)
         return Response(
-            {"rooms": ChessRoomSerializer(rooms, many=True).data},
+            {"rooms": ChessRoomSerializer(combined, many=True).data},
             status=status.HTTP_200_OK,
         )
 
     def post(self, request):
+        expire_stale_rooms()
         serializer = CreateRoomSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         d = serializer.validated_data
@@ -238,6 +313,47 @@ class RoomDetailAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
         return Response(ChessRoomSerializer(room).data, status=status.HTTP_200_OK)
+
+
+class RoomCancelAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, room_code):
+        code = room_code.strip().upper()
+        try:
+            room = cancel_room(code, request.user)
+        except ChessRoom.DoesNotExist:
+            return Response({"detail": "Room not found."}, status=status.HTTP_404_NOT_FOUND)
+        except PermissionError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_403_FORBIDDEN)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        _notify_room_group(room.room_code, "room_cancelled", request.user.username)
+        return Response(
+            {
+                "detail": f"Room {room.room_code} cancelled.",
+                "room": ChessRoomSerializer(room).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ClearOldRoomsAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        expire_stale_rooms()
+        cleared = clear_old_rooms(request.user)
+        msg = (
+            f"Cleared {cleared} unused waiting room(s)."
+            if cleared > 0
+            else "No unused waiting rooms to clear."
+        )
+        return Response(
+            {"cleared_count": cleared, "detail": msg},
+            status=status.HTTP_200_OK,
+        )
 
 
 class RoomLeaveAPIView(APIView):

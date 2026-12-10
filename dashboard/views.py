@@ -8,7 +8,7 @@ from django.shortcuts import render
 from accounts.models import PlayerStatistics, RatingHistory, UserProfile
 from chess_game.models import ChessGame
 from chess_game.services import get_engine_status
-from multiplayer.models import ChessRoom
+from multiplayer.services import expire_stale_rooms, get_user_active_rooms
 
 User = get_user_model()
 
@@ -58,14 +58,8 @@ def dashboard_view(request):
         .select_related("white_player", "black_player", "winner")
         .order_by("-start_time")[:8]
     )
-    active_rooms = (
-        ChessRoom.objects.filter(
-            Q(host=request.user) | Q(guest=request.user),
-            status__in=[ChessRoom.Status.WAITING, ChessRoom.Status.PLAYING],
-        )
-        .select_related("host", "guest")
-        .order_by("-created_at")[:5]
-    )
+    expire_stale_rooms()
+    active_rooms = get_user_active_rooms(request.user)[:5]
     rating_history = RatingHistory.objects.filter(user=request.user).order_by("-recorded_at")[:10]
     engine_status = get_engine_status()
 

@@ -6,12 +6,11 @@
 <div class="container py-4">
     <div class="row g-4 align-items-start">
         <div class="col-lg-7">
-            <!-- Top Player Bar -->
             <div class="cm-player-bar mb-2">
-                <div class="d-flex align-items-center gap-2">
+                <div class="cm-player-identity">
                     <span id="topConnDot" class="cm-dot-offline"></span>
-                    <span class="fw-bold" id="topPlayerName">Waiting...</span>
-                    <div id="topCaptured" class="d-flex gap-1 ms-2"></div>
+                    <span class="fw-bold cm-player-name" id="topPlayerName">Waiting...</span>
+                    <div id="topCaptured" class="cm-captured-strip ms-1"></div>
                 </div>
                 <div id="topClock" class="cm-clock">10:00</div>
             </div>
@@ -20,12 +19,11 @@
                 <div id="onlineChessBoard"></div>
             </div>
 
-            <!-- Bottom Player Bar -->
             <div class="cm-player-bar mt-2">
-                <div class="d-flex align-items-center gap-2">
+                <div class="cm-player-identity">
                     <span id="bottomConnDot" class="cm-dot-offline"></span>
-                    <span class="fw-bold" id="bottomPlayerName">{{ user.username }}</span>
-                    <div id="bottomCaptured" class="d-flex gap-1 ms-2"></div>
+                    <span class="fw-bold cm-player-name" id="bottomPlayerName">{{ user.username }}</span>
+                    <div id="bottomCaptured" class="cm-captured-strip ms-1"></div>
                 </div>
                 <div id="bottomClock" class="cm-clock">10:00</div>
             </div>
@@ -33,13 +31,13 @@
 
         <div class="col-lg-5">
             <div class="cm-card p-4 mb-3">
-                <div class="d-flex justify-content-between align-items-center mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-2 gap-2">
                     <div>
                         <span class="small cm-muted">ROOM CODE</span>
                         <h4 class="font-monospace fw-bold text-warning mb-0">{{ room.room_code }}</h4>
                     </div>
                     <div class="text-end">
-                        <span id="wsConnBadge" class="badge text-bg-warning">Connecting...</span>
+                        <span id="wsConnBadge" class="badge text-bg-warning cm-ws-badge">Connecting...</span>
                         <div class="small cm-muted mt-1">Role: <strong class="text-uppercase">{{ player_role }}</strong></div>
                     </div>
                 </div>
@@ -92,7 +90,7 @@
                 <div id="chatMessages" class="border border-secondary rounded p-2 mb-2 small" style="height: 120px; overflow-y: auto;"></div>
                 <form id="chatForm" class="d-flex gap-2">
                     <input type="text" id="chatInput" class="form-control form-control-sm" placeholder="Type a message..." maxlength="250">
-                    <button type="submit" class="btn btn-sm btn-cm-gold">Send</button>
+                    <button type="submit" class="btn btn-sm btn-cm-gold flex-shrink-0">Send</button>
                 </form>
             </div>
         </div>
@@ -111,7 +109,7 @@
     let latestGame = null;
     let socket = null;
     let reconnectDelay = 1000;
-    let clockTimer = null;
+    let reconnectTimer = null;
     let timeoutClaimed = false;
 
     const initialOrientation = myRole === "black" ? "black" : "white";
@@ -127,16 +125,30 @@
         },
     });
 
+    function setWsBadge(cls, text) {
+        const badge = document.getElementById("wsConnBadge");
+        if (badge && badge.textContent !== text) {
+            badge.className = `badge ${cls} cm-ws-badge`;
+            badge.textContent = text;
+        }
+    }
+
     function connectWS() {
+        if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+            return;
+        }
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+
         const wsScheme = window.location.protocol === "https:" ? "wss" : "ws";
         const wsUrl = `${wsScheme}://${window.location.host}/ws/room/${roomCode}/`;
         socket = new WebSocket(wsUrl);
 
         socket.onopen = () => {
             reconnectDelay = 1000;
-            const badge = document.getElementById("wsConnBadge");
-            badge.className = "badge text-bg-success";
-            badge.textContent = "Live Connected";
+            setWsBadge("text-bg-success", "Live Connected");
         };
 
         socket.onmessage = (event) => {
@@ -155,20 +167,17 @@
                 latestRoom = msg.room;
                 latestGame = msg.game;
                 boardWidget.setPlayableColor(myRole === "spectator" ? "none" : myRole);
-                renderRoomState();
+                preserveScroll(renderRoomState);
             }
         };
 
         socket.onclose = (event) => {
-            const badge = document.getElementById("wsConnBadge");
             if (event.code === 4401 || event.code === 4403) {
-                badge.className = "badge text-bg-danger";
-                badge.textContent = "Access Denied";
+                setWsBadge("text-bg-danger", "Access Denied");
                 return;
             }
-            badge.className = "badge text-bg-warning";
-            badge.textContent = "Reconnecting...";
-            setTimeout(() => {
+            setWsBadge("text-bg-warning", "Reconnecting...");
+            reconnectTimer = setTimeout(() => {
                 reconnectDelay = Math.min(reconnectDelay * 1.5, 8000);
                 connectWS();
             }, reconnectDelay);
@@ -183,6 +192,11 @@
         box.scrollTop = box.scrollHeight;
     }
 
+    function setTextIfChanged(id, val) {
+        const el = document.getElementById(id);
+        if (el && el.textContent !== val) el.textContent = val;
+    }
+
     function renderRoomState() {
         if (!latestRoom || !latestGame) return;
 
@@ -194,15 +208,15 @@
         const orient = boardWidget.orientation;
 
         if (orient === "white") {
-            document.getElementById("topPlayerName").textContent = `${blackName} (Black)`;
-            document.getElementById("bottomPlayerName").textContent = `${whiteName} (White)`;
+            setTextIfChanged("topPlayerName", `${blackName} (Black)`);
+            setTextIfChanged("bottomPlayerName", `${whiteName} (White)`);
             document.getElementById("topConnDot").className = latestRoom.black_connected ? "cm-dot-online" : "cm-dot-offline";
             document.getElementById("bottomConnDot").className = latestRoom.white_connected ? "cm-dot-online" : "cm-dot-offline";
             renderCapturedPieces(document.getElementById("topCaptured"), latestGame.captured_by_black);
             renderCapturedPieces(document.getElementById("bottomCaptured"), latestGame.captured_by_white);
         } else {
-            document.getElementById("topPlayerName").textContent = `${whiteName} (White)`;
-            document.getElementById("bottomPlayerName").textContent = `${blackName} (Black)`;
+            setTextIfChanged("topPlayerName", `${whiteName} (White)`);
+            setTextIfChanged("bottomPlayerName", `${blackName} (Black)`);
             document.getElementById("topConnDot").className = latestRoom.white_connected ? "cm-dot-online" : "cm-dot-offline";
             document.getElementById("bottomConnDot").className = latestRoom.black_connected ? "cm-dot-online" : "cm-dot-offline";
             renderCapturedPieces(document.getElementById("topCaptured"), latestGame.captured_by_white);
@@ -227,7 +241,7 @@
             drawBanner.classList.add("d-none");
         } else if (latestRoom.status === "closed" || latestGame.status === "abandoned") {
             statusAlert.className = "alert alert-secondary py-2 small mb-3";
-            statusAlert.textContent = "Room closed.";
+            statusAlert.textContent = "This room has been cancelled or expired.";
             drawBanner.classList.add("d-none");
         } else {
             const turnText = latestGame.turn === myRole ? "Your Turn" : `${latestGame.turn.toUpperCase()}'s Turn`;
@@ -253,14 +267,18 @@
 
         const topEl = document.getElementById("topClock");
         const bottomEl = document.getElementById("bottomClock");
-        topEl.textContent = formatChessClock(topSecs);
-        bottomEl.textContent = formatChessClock(bottomSecs);
+        const topFormatted = formatChessClock(topSecs);
+        const bottomFormatted = formatChessClock(bottomSecs);
+        if (topEl.textContent !== topFormatted) topEl.textContent = topFormatted;
+        if (bottomEl.textContent !== bottomFormatted) bottomEl.textContent = bottomFormatted;
 
-        topEl.className = `cm-clock ${latestGame.status === "active" && latestGame.turn === topColor ? "active" : ""} ${topSecs < 30 ? "low" : ""}`;
-        bottomEl.className = `cm-clock ${latestGame.status === "active" && latestGame.turn === bottomColor ? "active" : ""} ${bottomSecs < 30 ? "low" : ""}`;
+        const topCls = `cm-clock ${latestGame.status === "active" && latestGame.turn === topColor ? "active" : ""} ${topSecs < 30 ? "low" : ""}`;
+        const bottomCls = `cm-clock ${latestGame.status === "active" && latestGame.turn === bottomColor ? "active" : ""} ${bottomSecs < 30 ? "low" : ""}`;
+        if (topEl.className !== topCls) topEl.className = topCls;
+        if (bottomEl.className !== bottomCls) bottomEl.className = bottomCls;
     }
 
-    clockTimer = setInterval(() => {
+    setInterval(() => {
         if (!latestGame || latestGame.status !== "active" || latestGame.moves.length === 0) return;
         if (latestGame.turn === "white") {
             latestGame.white_time_remaining = Math.max(0, latestGame.white_time_remaining - 1);
@@ -285,8 +303,10 @@
     });
 
     document.getElementById("onlineFlipBtn").addEventListener("click", () => {
-        boardWidget.flip();
-        renderRoomState();
+        preserveScroll(() => {
+            boardWidget.flip();
+            renderRoomState();
+        });
     });
 
     const drawBtn = document.getElementById("onlineDrawBtn");
@@ -335,10 +355,12 @@
                 body: "Leaving an active match counts as a forfeit. Leave room?",
                 confirmText: "Leave Room",
                 onConfirm: async () => {
-                    try {
-                        await cmFetch(`/api/online/rooms/${roomCode}/leave/`, { method: "POST" });
-                    } catch (e) {}
-                    window.location.href = "{% url 'multiplayer:lobby' %}";
+                    await withButtonLock(leaveBtn, async () => {
+                        try {
+                            await cmFetch(`/api/online/rooms/${roomCode}/leave/`, { method: "POST" });
+                        } catch (e) {}
+                        window.location.href = "{% url 'multiplayer:lobby' %}";
+                    });
                 },
             });
         });
@@ -351,6 +373,12 @@
         if (text && socket && socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({ action: "chat", message: text }));
             input.value = "";
+        }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && (!socket || socket.readyState === WebSocket.CLOSED)) {
+            connectWS();
         }
     });
 

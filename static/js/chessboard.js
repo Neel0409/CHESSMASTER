@@ -1,8 +1,7 @@
 /**
  * CHESSMASTER Interactive SVG ChessBoard Component
- * Supports click-to-move, drag-and-drop, legal move highlighting,
- * last move highlight, check highlight, promotion modal, board flipping,
- * captured pieces, and move history rendering.
+ * Uses incremental differential DOM updates across a persistent 64-square grid
+ * so square clicks, highlights, and moves never wipe the DOM or cause mobile layout shifts.
  */
 (function (window) {
     "use strict";
@@ -53,30 +52,149 @@
     class ChessBoardWidget {
         constructor(containerEl, options = {}) {
             this.container = containerEl;
-            this.orientation = options.orientation || "white";
-            this.playableColor = options.playableColor || "both"; // 'white', 'black', 'both', 'none'
+            this.orientation = options.orientation === "black" ? "black" : "white";
+            this.playableColor = options.playableColor || "both";
             this.onMove = options.onMove || (() => {});
             this.state = null;
             this.selectedSquare = null;
             this.dragSource = null;
-            this.pendingPromotion = null;
+            this._gridOrientation = null;
+            this._squareMap = {};
+            this._currentBoardMap = {};
             this._buildPromotionModal();
+            this._bindDelegatedEvents();
         }
 
         _buildPromotionModal() {
             this.promoModalEl = document.getElementById("cmPromotionModal");
             if (this.promoModalEl) {
-                this.promoModal = bootstrap.Modal.getOrCreateInstance(this.promoModalEl);
+                this.promoModal = bootstrap.Modal.getOrCreateInstance(this.promoModalEl, { focus: false });
             }
         }
 
+        _bindDelegatedEvents() {
+            if (this.container.dataset.cmDelegated) return;
+            this.container.dataset.cmDelegated = "1";
+
+            this.container.addEventListener("click", (e) => {
+                const sqEl = e.target.closest(".cm-square");
+                if (!sqEl) return;
+                const sqName = sqEl.dataset.square;
+                this._handleSquareClick(sqName, this._currentBoardMap[sqName]);
+            });
+
+            this.container.addEventListener("dragstart", (e) => {
+                const pieceEl = e.target.closest(".cm-piece");
+                const sqEl = e.target.closest(".cm-square");
+                if (!pieceEl || !sqEl) return;
+                const sqName = sqEl.dataset.square;
+                const piece = this._currentBoardMap[sqName];
+                if (!this.canInteractWithPiece(piece)) {
+                    e.preventDefault();
+                    return;
+                }
+                this.dragSource = sqName;
+                this.selectedSquare = sqName;
+                e.dataTransfer.setData("text/plain", sqName);
+                e.dataTransfer.effectAllowed = "move";
+                requestAnimationFrame(() => this._updateSelectionOverlays());
+            });
+
+            this.container.addEventListener("dragend", () => {
+                this.dragSource = null;
+                this.container.querySelectorAll(".cm-square.drag-over").forEach((el) => el.classList.remove("drag-over"));
+            });
+
+            this.container.addEventListener("dragover", (e) => {
+                if (!this.dragSource) return;
+                const sqEl = e.target.closest(".cm-square");
+                if (!sqEl) return;
+                e.preventDefault();
+                if (!sqEl.classList.contains("drag-over")) {
+                    this.container.querySelectorAll(".cm-square.drag-over").forEach((el) => el.classList.remove("drag-over"));
+                    sqEl.classList.add("drag-over");
+                }
+            });
+
+            this.container.addEventListener("dragleave", (e) => {
+                const sqEl = e.target.closest(".cm-square");
+                if (sqEl && !sqEl.contains(e.relatedTarget)) {
+                    sqEl.classList.remove("drag-over");
+                }
+            });
+
+            this.container.addEventListener("drop", (e) => {
+                const sqEl = e.target.closest(".cm-square");
+                if (!sqEl) return;
+                e.preventDefault();
+                sqEl.classList.remove("drag-over");
+                const fromSq = this.dragSource || e.dataTransfer.getData("text/plain");
+                this.dragSource = null;
+                const toSq = sqEl.dataset.square;
+                if (fromSq && fromSq !== toSq) {
+                    this._attemptMove(fromSq, toSq);
+                }
+            });
+        }
+
+        _ensureGrid() {
+            if (this._gridOrientation === this.orientation && Object.keys(this._squareMap).length === 64) {
+                return;
+            }
+            this._gridOrientation = this.orientation;
+            this._squareMap = {};
+            const frag = document.createDocumentFragment();
+
+            const rankOrder = this.orientation === "white" ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+            const fileOrder = this.orientation === "white" ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+
+            for (let rPos = 0; rPos < 8; rPos++) {
+                const r = rankOrder[rPos];
+                for (let fPos = 0; fPos < 8; fPos++) {
+                    const f = fileOrder[fPos];
+                    const sqName = FILES[f] + RANKS[r];
+                    const isLight = (r + f) % 2 === 0;
+                    const sqEl = document.createElement("div");
+                    sqEl.className = `cm-square ${isLight ? "light" : "dark"}`;
+                    sqEl.dataset.square = sqName;
+                    sqEl.dataset.piece = "";
+                    sqEl.dataset.legal = "";
+
+                    if (fPos === 0) {
+                        const rankLbl = document.createElement("span");
+                        rankLbl.className = "cm-coord-rank";
+                        rankLbl.textContent = RANKS[r];
+                        sqEl.appendChild(rankLbl);
+                    }
+                    if (rPos === 7) {
+                        const fileLbl = document.createElement("span");
+                        fileLbl.className = "cm-coord-file";
+                        fileLbl.textContent = FILES[f];
+                        sqEl.appendChild(fileLbl);
+                    }
+
+                    this._squareMap[sqName] = sqEl;
+                    frag.appendChild(sqEl);
+                }
+            }
+
+            this.container.className = "cm-chessboard";
+            this.container.replaceChildren(frag);
+        }
+
         setPlayableColor(color) {
-            this.playableColor = color;
+            if (this.playableColor !== color) {
+                this.playableColor = color;
+                if (this.state) this._updateDraggability();
+            }
         }
 
         setOrientation(orientation) {
-            this.orientation = orientation === "black" ? "black" : "white";
-            if (this.state) this.render(this.state);
+            const next = orientation === "black" ? "black" : "white";
+            if (this.orientation !== next) {
+                this.orientation = next;
+                if (this.state) this.render(this.state);
+            }
         }
 
         flip() {
@@ -107,131 +225,97 @@
         _drawBoard() {
             const state = this.state;
             if (!state) return;
+
+            this._ensureGrid();
             const boardMap = parseFenBoard(state.fen);
+            this._currentBoardMap = boardMap;
+
+            const lastFrom = state.last_move ? state.last_move.from_square : "";
+            const lastTo = state.last_move ? state.last_move.to_square : "";
+            const checkSq = state.check_square || "";
+
             const legalTargets = this.selectedSquare
                 ? (state.legal_moves && state.legal_moves[this.selectedSquare]) || []
                 : [];
             const legalToSet = new Set(legalTargets.map((m) => m.to));
 
-            const rankOrder = this.orientation === "white" ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
-            const fileOrder = this.orientation === "white" ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+            for (const [sqName, sqEl] of Object.entries(this._squareMap)) {
+                const piece = boardMap[sqName] || "";
 
-            this.container.innerHTML = "";
-            this.container.className = "cm-chessboard";
+                sqEl.classList.toggle("last-move", sqName === lastFrom || sqName === lastTo);
+                sqEl.classList.toggle("selected", this.selectedSquare === sqName);
+                sqEl.classList.toggle("in-check", checkSq === sqName);
 
-            for (let rPos = 0; rPos < 8; rPos++) {
-                const r = rankOrder[rPos];
-                for (let fPos = 0; fPos < 8; fPos++) {
-                    const f = fileOrder[fPos];
-                    const sqName = FILES[f] + RANKS[r];
-                    const isLight = (r + f) % 2 === 0;
-                    const sqEl = document.createElement("div");
-                    sqEl.className = `cm-square ${isLight ? "light" : "dark"}`;
-                    sqEl.dataset.square = sqName;
-
-                    if (
-                        state.last_move &&
-                        (state.last_move.from_square === sqName || state.last_move.to_square === sqName)
-                    ) {
-                        sqEl.classList.add("last-move");
-                    }
-                    if (this.selectedSquare === sqName) {
-                        sqEl.classList.add("selected");
-                    }
-                    if (state.check_square === sqName) {
-                        sqEl.classList.add("in-check");
-                    }
-
-                    // Rank / file coordinates on outer edges
-                    if (fPos === 0) {
-                        const rankLbl = document.createElement("span");
-                        rankLbl.className = "cm-coord-rank";
-                        rankLbl.textContent = RANKS[r];
-                        sqEl.appendChild(rankLbl);
-                    }
-                    if (rPos === 7) {
-                        const fileLbl = document.createElement("span");
-                        fileLbl.className = "cm-coord-file";
-                        fileLbl.textContent = FILES[f];
-                        sqEl.appendChild(fileLbl);
-                    }
-
-                    const piece = boardMap[sqName];
-
-                    // Legal move indicator
-                    if (legalToSet.has(sqName)) {
-                        const indicator = document.createElement("div");
-                        indicator.className = piece ? "cm-legal-ring" : "cm-legal-dot";
-                        sqEl.appendChild(indicator);
-                    }
+                // Update piece only when piece on square actually changed
+                if (sqEl.dataset.piece !== piece) {
+                    sqEl.dataset.piece = piece;
+                    const oldPiece = sqEl.querySelector(".cm-piece");
+                    if (oldPiece) oldPiece.remove();
 
                     if (piece) {
                         const pieceEl = document.createElement("div");
                         pieceEl.className = "cm-piece";
                         pieceEl.innerHTML = PIECE_SVGS[piece] || "";
-                        const draggable = this.canInteractWithPiece(piece);
-                        pieceEl.draggable = draggable;
-                        if (!draggable) {
-                            pieceEl.style.cursor = "pointer";
-                        }
-
-                        pieceEl.addEventListener("dragstart", (e) => {
-                            if (!this.canInteractWithPiece(piece)) {
-                                e.preventDefault();
-                                return;
-                            }
-                            this.dragSource = sqName;
-                            this.selectedSquare = sqName;
-                            e.dataTransfer.setData("text/plain", sqName);
-                            e.dataTransfer.effectAllowed = "move";
-                            setTimeout(() => this._highlightDragTargets(sqName), 0);
-                        });
-                        pieceEl.addEventListener("dragend", () => {
-                            this.dragSource = null;
-                        });
                         sqEl.appendChild(pieceEl);
                     }
+                }
 
-                    sqEl.addEventListener("click", () => this._handleSquareClick(sqName, piece));
-                    sqEl.addEventListener("dragover", (e) => {
-                        if (this.dragSource) {
-                            e.preventDefault();
-                            sqEl.classList.add("drag-over");
-                        }
-                    });
-                    sqEl.addEventListener("dragleave", () => {
-                        sqEl.classList.remove("drag-over");
-                    });
-                    sqEl.addEventListener("drop", (e) => {
-                        e.preventDefault();
-                        sqEl.classList.remove("drag-over");
-                        const fromSq = this.dragSource || e.dataTransfer.getData("text/plain");
-                        this.dragSource = null;
-                        if (fromSq && fromSq !== sqName) {
-                            this._attemptMove(fromSq, sqName);
-                        }
-                    });
+                // Update draggable state
+                const pieceEl = sqEl.querySelector(".cm-piece");
+                if (pieceEl) {
+                    const draggable = this.canInteractWithPiece(piece);
+                    pieceEl.draggable = draggable;
+                    pieceEl.style.cursor = draggable ? "grab" : "pointer";
+                }
 
-                    this.container.appendChild(sqEl);
+                // Update legal move dot/ring only when changed
+                const desiredLegal = legalToSet.has(sqName) ? (piece ? "ring" : "dot") : "";
+                if (sqEl.dataset.legal !== desiredLegal) {
+                    sqEl.dataset.legal = desiredLegal;
+                    const oldInd = sqEl.querySelector(".cm-legal-dot, .cm-legal-ring");
+                    if (oldInd) oldInd.remove();
+                    if (desiredLegal) {
+                        const ind = document.createElement("div");
+                        ind.className = desiredLegal === "ring" ? "cm-legal-ring" : "cm-legal-dot";
+                        sqEl.appendChild(ind);
+                    }
                 }
             }
         }
 
-        _highlightDragTargets(fromSq) {
-            const targets = (this.state.legal_moves && this.state.legal_moves[fromSq]) || [];
-            const toSet = new Set(targets.map((t) => t.to));
-            this.container.querySelectorAll(".cm-square").forEach((el) => {
-                el.classList.remove("selected");
-                el.querySelectorAll(".cm-legal-dot, .cm-legal-ring").forEach((n) => n.remove());
-                const sq = el.dataset.square;
-                if (sq === fromSq) el.classList.add("selected");
-                if (toSet.has(sq)) {
-                    const hasPiece = !!el.querySelector(".cm-piece");
-                    const ind = document.createElement("div");
-                    ind.className = hasPiece ? "cm-legal-ring" : "cm-legal-dot";
-                    el.appendChild(ind);
+        _updateDraggability() {
+            for (const [sqName, sqEl] of Object.entries(this._squareMap)) {
+                const piece = this._currentBoardMap[sqName];
+                const pieceEl = sqEl.querySelector(".cm-piece");
+                if (pieceEl && piece) {
+                    const draggable = this.canInteractWithPiece(piece);
+                    pieceEl.draggable = draggable;
+                    pieceEl.style.cursor = draggable ? "grab" : "pointer";
                 }
-            });
+            }
+        }
+
+        _updateSelectionOverlays() {
+            const targets = this.selectedSquare
+                ? (this.state.legal_moves && this.state.legal_moves[this.selectedSquare]) || []
+                : [];
+            const toSet = new Set(targets.map((t) => t.to));
+
+            for (const [sqName, sqEl] of Object.entries(this._squareMap)) {
+                sqEl.classList.toggle("selected", this.selectedSquare === sqName);
+                const piece = sqEl.dataset.piece || "";
+                const desiredLegal = toSet.has(sqName) ? (piece ? "ring" : "dot") : "";
+                if (sqEl.dataset.legal !== desiredLegal) {
+                    sqEl.dataset.legal = desiredLegal;
+                    const oldInd = sqEl.querySelector(".cm-legal-dot, .cm-legal-ring");
+                    if (oldInd) oldInd.remove();
+                    if (desiredLegal) {
+                        const ind = document.createElement("div");
+                        ind.className = desiredLegal === "ring" ? "cm-legal-ring" : "cm-legal-dot";
+                        sqEl.appendChild(ind);
+                    }
+                }
+            }
         }
 
         _handleSquareClick(sqName, piece) {
@@ -239,7 +323,7 @@
 
             if (this.selectedSquare === sqName) {
                 this.selectedSquare = null;
-                this._drawBoard();
+                this._updateSelectionOverlays();
                 return;
             }
 
@@ -254,10 +338,10 @@
 
             if (piece && this.canInteractWithPiece(piece)) {
                 this.selectedSquare = sqName;
-                this._drawBoard();
-            } else {
+                this._updateSelectionOverlays();
+            } else if (this.selectedSquare !== null) {
                 this.selectedSquare = null;
-                this._drawBoard();
+                this._updateSelectionOverlays();
             }
         }
 
@@ -266,11 +350,10 @@
             const matching = legalMoves.filter((m) => m.to === toSq);
             if (matching.length === 0) {
                 this.selectedSquare = null;
-                this._drawBoard();
+                this._updateSelectionOverlays();
                 return;
             }
 
-            // Check if promotion choices exist
             const promos = matching.filter((m) => m.promotion);
             if (promos.length > 0 && this.promoModalEl) {
                 this._promptPromotion(fromSq, toSq, this.state.turn);
@@ -278,6 +361,7 @@
             }
 
             this.selectedSquare = null;
+            this._updateSelectionOverlays();
             this.onMove({ from_square: fromSq, to_square: toSq, promotion: "" });
         }
 
@@ -295,6 +379,7 @@
                 btn.addEventListener("click", () => {
                     this.promoModal.hide();
                     this.selectedSquare = null;
+                    this._updateSelectionOverlays();
                     this.onMove({
                         from_square: fromSq,
                         to_square: toSq,
@@ -309,19 +394,29 @@
 
     function renderCapturedPieces(containerEl, pieceCodes) {
         if (!containerEl) return;
-        containerEl.innerHTML = "";
+        const sig = (pieceCodes || []).join("");
+        if (containerEl.dataset.cmSig === sig) return;
+        containerEl.dataset.cmSig = sig;
+
+        const frag = document.createDocumentFragment();
         (pieceCodes || []).forEach((code) => {
             const span = document.createElement("span");
             span.style.display = "inline-block";
             span.style.width = "20px";
             span.style.height = "20px";
+            span.style.flexShrink = "0";
             span.innerHTML = PIECE_SVGS[code] || "";
-            containerEl.appendChild(span);
+            frag.appendChild(span);
         });
+        containerEl.replaceChildren(frag);
     }
 
     function renderMovesList(containerEl, moves) {
         if (!containerEl) return;
+        const sig = (moves || []).map((m) => m.uci).join(",");
+        if (containerEl.dataset.cmSig === sig) return;
+        containerEl.dataset.cmSig = sig;
+
         if (!moves || moves.length === 0) {
             containerEl.innerHTML = `<div class="text-center cm-muted py-4 small">No moves played yet. White to move.</div>`;
             return;
@@ -339,6 +434,7 @@
             `;
         }
         containerEl.innerHTML = html;
+        // Scroll only inside the moves container, never touching window scroll
         containerEl.scrollTop = containerEl.scrollHeight;
     }
 

@@ -8,9 +8,14 @@
             <h2 class="fw-bold mb-1"><i class="bi bi-globe2 text-warning me-2"></i>Online Multiplayer Arena</h2>
             <p class="cm-muted mb-0">Create a private room, challenge friends via invite link, or enter live matchmaking.</p>
         </div>
-        <button type="button" id="quickMatchBtn" class="btn btn-cm-emerald btn-lg">
-            <i class="bi bi-lightning-fill me-1"></i> Quick Matchmaking
-        </button>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span id="lobbySyncBadge" class="badge text-bg-dark border border-secondary small">
+                <span class="cm-dot-online me-1"></span>Live Sync
+            </span>
+            <button type="button" id="quickMatchBtn" class="btn btn-cm-emerald btn-lg">
+                <i class="bi bi-lightning-fill me-1"></i> Quick Matchmaking
+            </button>
+        </div>
     </div>
 
     <div class="row g-4">
@@ -61,7 +66,7 @@
                             </div>
                         </div>
                     </div>
-                    <button type="submit" class="btn btn-cm-gold w-100 mt-4">
+                    <button type="submit" id="createRoomSubmitBtn" class="btn btn-cm-gold w-100 mt-4">
                         <i class="bi bi-door-open-fill me-1"></i> Create &amp; Enter Room
                     </button>
                 </form>
@@ -70,47 +75,67 @@
             <div class="cm-card p-4">
                 <h5 class="fw-bold mb-3"><i class="bi bi-key-fill text-success me-2"></i>Join by Room Code</h5>
                 <form id="joinRoomForm" class="d-flex gap-2">
-                    <input type="text" id="joinRoomCode" class="form-control text-uppercase font-monospace" placeholder="Enter 8-char room code" maxlength="12" required>
-                    <button type="submit" class="btn btn-cm-emerald px-4">Join</button>
+                    <input type="text" id="joinRoomCode" class="form-control text-uppercase font-monospace" placeholder="Enter 8-char room code" maxlength="12" autocomplete="off" required>
+                    <button type="submit" id="joinRoomSubmitBtn" class="btn btn-cm-emerald px-4 flex-shrink-0">Join</button>
                 </form>
             </div>
         </div>
 
         <div class="col-lg-7">
-            {% if my_rooms %}
-                <div class="cm-card p-4 mb-4">
-                    <h5 class="fw-bold mb-3"><i class="bi bi-person-badge text-warning me-2"></i>Your Active Rooms</h5>
-                    <div class="table-responsive">
+            <div class="cm-card p-4 mb-4">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                    <h5 class="fw-bold mb-0"><i class="bi bi-person-badge text-warning me-2"></i>My Active Rooms</h5>
+                    <button type="button" id="clearOldRoomsBtn" class="btn btn-sm btn-cm-outline" {% if not has_cancellable_rooms %}disabled{% endif %}>
+                        <i class="bi bi-trash3 me-1"></i>Clear Old Rooms
+                    </button>
+                </div>
+
+                <div class="cm-lobby-list-area">
+                    <div id="myRoomsTableWrap" class="table-responsive {% if not my_rooms %}d-none{% endif %}">
                         <table class="table table-hover align-middle mb-0 small">
                             <thead>
                                 <tr>
                                     <th>Code</th>
                                     <th>Players</th>
                                     <th>Status</th>
-                                    <th></th>
+                                    <th class="text-end">Actions</th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="myRoomsBody">
                                 {% for r in my_rooms %}
-                                    <tr>
+                                    <tr data-room-code="{{ r.room_code }}" data-sig="{{ r.room_code }}|{{ r.status }}|{{ r.guest.username|default:'' }}|{% if r.status == 'waiting' and r.host == user and not r.guest %}1{% else %}0{% endif %}">
                                         <td class="font-monospace fw-bold">{{ r.room_code }}</td>
                                         <td>{{ r.host.username }} vs {{ r.guest.username|default:"Waiting..." }}</td>
-                                        <td><span class="badge text-bg-info">{{ r.get_status_display }}</span></td>
+                                        <td>
+                                            <span class="badge {% if r.status == 'playing' %}text-bg-success{% else %}text-bg-info{% endif %}">
+                                                {{ r.get_status_display }}
+                                            </span>
+                                        </td>
                                         <td class="text-end">
-                                            <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-gold">Resume</a>
+                                            <div class="d-inline-flex gap-1 flex-wrap justify-content-end">
+                                                <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-gold">Resume</a>
+                                                {% if r.status == 'waiting' and r.host == user and not r.guest %}
+                                                    <button type="button" class="btn btn-sm btn-outline-danger cancel-room-btn" data-code="{{ r.room_code }}">
+                                                        Cancel Room
+                                                    </button>
+                                                {% endif %}
+                                            </div>
                                         </td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
                     </div>
+                    <div id="myRoomsEmptyState" class="text-center py-4 cm-muted small {% if my_rooms %}d-none{% endif %}">
+                        No active rooms. Create a new room to play!
+                    </div>
                 </div>
-            {% endif %}
+            </div>
 
             <div class="cm-card p-4 mb-4">
                 <h5 class="fw-bold mb-3"><i class="bi bi-broadcast text-success me-2"></i>Open Public Challenges</h5>
-                {% if public_rooms %}
-                    <div class="table-responsive">
+                <div class="cm-lobby-list-area">
+                    <div id="publicRoomsTableWrap" class="table-responsive {% if not public_rooms %}d-none{% endif %}">
                         <table class="table table-hover align-middle mb-0 small">
                             <thead>
                                 <tr>
@@ -118,50 +143,43 @@
                                     <th>Rating</th>
                                     <th>Time</th>
                                     <th>Mode</th>
-                                    <th></th>
+                                    <th class="text-end"></th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody id="publicRoomsBody">
                                 {% for r in public_rooms %}
-                                    <tr>
+                                    <tr data-room-code="{{ r.room_code }}" data-sig="{{ r.room_code }}|{{ r.host.username }}|{{ r.host.stats.rating }}|{{ r.time_control_seconds }}|{{ r.increment_seconds }}|{{ r.is_rated }}">
                                         <td class="fw-semibold">{{ r.host.username }}</td>
                                         <td><span class="badge text-bg-warning">{{ r.host.stats.rating }}</span></td>
                                         <td>{{ r.time_control_seconds|floatformat:0 }}s +{{ r.increment_seconds }}s</td>
                                         <td>{% if r.is_rated %}Rated{% else %}Casual{% endif %}</td>
                                         <td class="text-end">
-                                            {% if r.host != user %}
-                                                <button type="button" class="btn btn-sm btn-cm-emerald join-public-btn" data-code="{{ r.room_code }}">
-                                                    Accept Challenge
-                                                </button>
-                                            {% else %}
-                                                <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-outline">Enter</a>
-                                            {% endif %}
+                                            <button type="button" class="btn btn-sm btn-cm-emerald join-public-btn" data-code="{{ r.room_code }}">
+                                                Accept Challenge
+                                            </button>
                                         </td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
                     </div>
-                {% else %}
-                    <div class="text-center py-4 cm-muted small">
+                    <div id="publicRoomsEmptyState" class="text-center py-4 cm-muted small {% if public_rooms %}d-none{% endif %}">
                         No open public challenges right now. Create one or click <strong>Quick Matchmaking</strong>!
                     </div>
-                {% endif %}
+                </div>
             </div>
 
-            {% if spectate_rooms %}
-                <div class="cm-card p-4">
-                    <h5 class="fw-bold mb-3"><i class="bi bi-eye text-info me-2"></i>Live Matches Open to Spectators</h5>
-                    <div class="d-flex flex-column gap-2">
-                        {% for r in spectate_rooms %}
-                            <div class="d-flex justify-content-between align-items-center border border-secondary rounded p-2">
-                                <span class="small fw-semibold">{{ r.host.username }} vs {{ r.guest.username }}</span>
-                                <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-outline">Spectate</a>
-                            </div>
-                        {% endfor %}
-                    </div>
+            <div id="spectateCard" class="cm-card p-4 {% if not spectate_rooms %}d-none{% endif %}">
+                <h5 class="fw-bold mb-3"><i class="bi bi-eye text-info me-2"></i>Live Matches Open to Spectators</h5>
+                <div id="spectateRoomsList" class="d-flex flex-column gap-2">
+                    {% for r in spectate_rooms %}
+                        <div class="d-flex justify-content-between align-items-center border border-secondary rounded p-2" data-room-code="{{ r.room_code }}">
+                            <span class="small fw-semibold">{{ r.host.username }} vs {{ r.guest.username }}</span>
+                            <a href="{% url 'multiplayer:room' room_code=r.room_code %}" class="btn btn-sm btn-cm-outline">Spectate</a>
+                        </div>
+                    {% endfor %}
                 </div>
-            {% endif %}
+            </div>
         </div>
     </div>
 </div>
@@ -170,58 +188,293 @@
 {% block extra_js %}
 <script>
 (function () {
+    const clearOldBtn = document.getElementById("clearOldRoomsBtn");
+    const syncBadge = document.getElementById("lobbySyncBadge");
+    let refreshController = null;
+    let isRefreshing = false;
+
+    function buildMyRoomRow(r) {
+        const tr = document.createElement("tr");
+        tr.dataset.roomCode = r.room_code;
+        tr.dataset.sig = `${r.room_code}|${r.status}|${r.guest || ""}|${r.can_cancel ? "1" : "0"}`;
+        tr.className = "cm-row-enter";
+
+        const badgeClass = r.status === "playing" ? "text-bg-success" : "text-bg-info";
+        const cancelBtnHtml = r.can_cancel
+            ? `<button type="button" class="btn btn-sm btn-outline-danger cancel-room-btn" data-code="${escapeHtml(r.room_code)}">Cancel Room</button>`
+            : "";
+        tr.innerHTML = `
+            <td class="font-monospace fw-bold">${escapeHtml(r.room_code)}</td>
+            <td>${escapeHtml(r.host)} vs ${escapeHtml(r.guest || "Waiting...")}</td>
+            <td><span class="badge ${badgeClass}">${escapeHtml(r.status_display)}</span></td>
+            <td class="text-end">
+                <div class="d-inline-flex gap-1 flex-wrap justify-content-end">
+                    <a href="/online/room/${encodeURIComponent(r.room_code)}/" class="btn btn-sm btn-cm-gold">Resume</a>
+                    ${cancelBtnHtml}
+                </div>
+            </td>
+        `;
+        return tr;
+    }
+
+    function buildPublicRoomRow(r) {
+        const tr = document.createElement("tr");
+        tr.dataset.roomCode = r.room_code;
+        tr.dataset.sig = `${r.room_code}|${r.host}|${r.host_rating}|${r.time_control_seconds}|${r.increment_seconds}|${r.is_rated}`;
+        tr.className = "cm-row-enter";
+        tr.innerHTML = `
+            <td class="fw-semibold">${escapeHtml(r.host)}</td>
+            <td><span class="badge text-bg-warning">${escapeHtml(r.host_rating)}</span></td>
+            <td>${escapeHtml(r.time_control_seconds)}s +${escapeHtml(r.increment_seconds)}s</td>
+            <td>${r.is_rated ? "Rated" : "Casual"}</td>
+            <td class="text-end">
+                <button type="button" class="btn btn-sm btn-cm-emerald join-public-btn" data-code="${escapeHtml(r.room_code)}">
+                    Accept Challenge
+                </button>
+            </td>
+        `;
+        return tr;
+    }
+
+    // Keyed incremental DOM diffing: prevents flicker, duplicate rows, and scroll shifts
+    function syncTableRows(tbody, items, getSig, buildRow) {
+        const existingMap = new Map();
+        Array.from(tbody.children).forEach((row) => {
+            if (row.dataset.roomCode) {
+                existingMap.set(row.dataset.roomCode, row);
+            }
+        });
+
+        const seen = new Set();
+        const orderedNodes = [];
+
+        for (const item of items) {
+            const code = item.room_code;
+            if (seen.has(code)) continue;
+            seen.add(code);
+
+            const nextSig = getSig(item);
+            const existing = existingMap.get(code);
+            if (existing && existing.dataset.sig === nextSig) {
+                orderedNodes.push(existing);
+            } else {
+                orderedNodes.push(buildRow(item));
+            }
+        }
+
+        // Remove stale rows
+        existingMap.forEach((row, code) => {
+            if (!seen.has(code)) {
+                row.remove();
+            }
+        });
+
+        // Apply minimal positional adjustments
+        orderedNodes.forEach((node, idx) => {
+            const currentAtIdx = tbody.children[idx];
+            if (currentAtIdx !== node) {
+                tbody.insertBefore(node, currentAtIdx || null);
+            }
+        });
+    }
+
+    function renderMyRooms(rooms) {
+        const tableWrap = document.getElementById("myRoomsTableWrap");
+        const tbody = document.getElementById("myRoomsBody");
+        const emptyState = document.getElementById("myRoomsEmptyState");
+
+        if (!rooms || rooms.length === 0) {
+            if (tbody.children.length > 0) tbody.innerHTML = "";
+            tableWrap.classList.add("d-none");
+            emptyState.classList.remove("d-none");
+            clearOldBtn.disabled = true;
+            return;
+        }
+
+        emptyState.classList.add("d-none");
+        tableWrap.classList.remove("d-none");
+        syncTableRows(
+            tbody,
+            rooms,
+            (r) => `${r.room_code}|${r.status}|${r.guest || ""}|${r.can_cancel ? "1" : "0"}`,
+            buildMyRoomRow
+        );
+        clearOldBtn.disabled = !rooms.some((r) => r.can_cancel);
+    }
+
+    function renderPublicRooms(rooms) {
+        const tableWrap = document.getElementById("publicRoomsTableWrap");
+        const tbody = document.getElementById("publicRoomsBody");
+        const emptyState = document.getElementById("publicRoomsEmptyState");
+
+        if (!rooms || rooms.length === 0) {
+            if (tbody.children.length > 0) tbody.innerHTML = "";
+            tableWrap.classList.add("d-none");
+            emptyState.classList.remove("d-none");
+            return;
+        }
+
+        emptyState.classList.add("d-none");
+        tableWrap.classList.remove("d-none");
+        syncTableRows(
+            tbody,
+            rooms,
+            (r) => `${r.room_code}|${r.host}|${r.host_rating}|${r.time_control_seconds}|${r.increment_seconds}|${r.is_rated}`,
+            buildPublicRoomRow
+        );
+    }
+
+    function setSyncState(ok) {
+        if (!syncBadge) return;
+        syncBadge.innerHTML = ok
+            ? `<span class="cm-dot-online me-1"></span>Live Sync`
+            : `<span class="cm-dot-offline me-1"></span>Reconnecting...`;
+    }
+
+    async function refreshLobbyLists(silent = false) {
+        if (isRefreshing) return;
+        isRefreshing = true;
+        if (refreshController) refreshController.abort();
+        refreshController = new AbortController();
+
+        try {
+            const data = await cmFetch("/api/online/lobby/", { signal: refreshController.signal });
+            preserveScroll(() => {
+                renderMyRooms(data.my_rooms || []);
+                renderPublicRooms(data.public_rooms || []);
+            });
+            setSyncState(true);
+        } catch (err) {
+            if (err.name === "AbortError") return;
+            setSyncState(false);
+            if (!silent) {
+                showToast(err.message || "Failed to refresh room list.", "danger");
+            }
+        } finally {
+            isRefreshing = false;
+        }
+    }
+
     document.getElementById("createRoomForm").addEventListener("submit", async (e) => {
         e.preventDefault();
-        try {
-            const payload = {
-                host_color: document.getElementById("hostColor").value,
-                time_control_seconds: parseInt(document.getElementById("timeControl").value, 10),
-                increment_seconds: parseInt(document.getElementById("incrementSec").value, 10),
-                is_rated: document.getElementById("isRated").checked,
-                is_public: document.getElementById("isPublic").checked,
-                allow_spectators: document.getElementById("allowSpectators").checked,
-            };
-            const room = await cmFetch("/api/online/rooms/", {
-                method: "POST",
-                body: JSON.stringify(payload),
-            });
-            window.location.href = `/online/room/${room.room_code}/`;
-        } catch (err) {
-            showToast(err.message, "danger");
-        }
+        const submitBtn = document.getElementById("createRoomSubmitBtn");
+        await withButtonLock(submitBtn, async () => {
+            try {
+                const payload = {
+                    host_color: document.getElementById("hostColor").value,
+                    time_control_seconds: parseInt(document.getElementById("timeControl").value, 10),
+                    increment_seconds: parseInt(document.getElementById("incrementSec").value, 10),
+                    is_rated: document.getElementById("isRated").checked,
+                    is_public: document.getElementById("isPublic").checked,
+                    allow_spectators: document.getElementById("allowSpectators").checked,
+                };
+                const room = await cmFetch("/api/online/rooms/", {
+                    method: "POST",
+                    body: JSON.stringify(payload),
+                });
+                window.location.href = `/online/room/${room.room_code}/`;
+            } catch (err) {
+                showToast(err.message, "danger");
+            }
+        }, "Creating...");
     });
 
-    async function joinByCode(code) {
-        try {
-            const room = await cmFetch("/api/online/rooms/join/", {
-                method: "POST",
-                body: JSON.stringify({ room_code: code.trim().toUpperCase() }),
-            });
-            window.location.href = `/online/room/${room.room_code}/`;
-        } catch (err) {
-            showToast(err.message, "danger");
-        }
+    async function joinByCode(code, triggerBtn) {
+        await withButtonLock(triggerBtn, async () => {
+            try {
+                const room = await cmFetch("/api/online/rooms/join/", {
+                    method: "POST",
+                    body: JSON.stringify({ room_code: code.trim().toUpperCase() }),
+                });
+                window.location.href = `/online/room/${room.room_code}/`;
+            } catch (err) {
+                showToast(err.message, "danger");
+                await refreshLobbyLists(true);
+            }
+        });
     }
 
     document.getElementById("joinRoomForm").addEventListener("submit", (e) => {
         e.preventDefault();
         const code = document.getElementById("joinRoomCode").value;
-        if (code) joinByCode(code);
+        if (code) joinByCode(code, document.getElementById("joinRoomSubmitBtn"));
     });
 
-    document.querySelectorAll(".join-public-btn").forEach((btn) => {
-        btn.addEventListener("click", () => joinByCode(btn.dataset.code));
+    document.getElementById("publicRoomsBody").addEventListener("click", (e) => {
+        const btn = e.target.closest(".join-public-btn");
+        if (btn) joinByCode(btn.dataset.code, btn);
     });
 
-    document.getElementById("quickMatchBtn").addEventListener("click", async () => {
-        try {
-            const res = await cmFetch("/api/online/matchmaking/", {
-                method: "POST",
-                body: JSON.stringify({ time_control_seconds: 600, increment_seconds: 5 }),
-            });
-            window.location.href = `/online/room/${res.room.room_code}/`;
-        } catch (err) {
-            showToast(err.message, "danger");
+    document.getElementById("myRoomsBody").addEventListener("click", (e) => {
+        const btn = e.target.closest(".cancel-room-btn");
+        if (!btn) return;
+        const code = btn.dataset.code;
+        showConfirmModal({
+            title: "Cancel Room",
+            body: `Cancel waiting room ${code}? The room code and invite link will become invalid.`,
+            confirmText: "Cancel Room",
+            confirmClass: "btn-danger",
+            onConfirm: async () => {
+                await withButtonLock(btn, async () => {
+                    try {
+                        const res = await cmFetch(`/api/online/rooms/${encodeURIComponent(code)}/cancel/`, {
+                            method: "POST",
+                        });
+                        showToast(res.detail || `Room ${code} cancelled.`, "success");
+                        await refreshLobbyLists(true);
+                    } catch (err) {
+                        showToast(err.message, "danger");
+                        await refreshLobbyLists(true);
+                    }
+                });
+            },
+        });
+    });
+
+    clearOldBtn.addEventListener("click", () => {
+        showConfirmModal({
+            title: "Clear Old Rooms",
+            body: "Cancel and clear all your unused waiting rooms? Active matches and completed game history will not be affected.",
+            confirmText: "Clear Rooms",
+            confirmClass: "btn-warning",
+            onConfirm: async () => {
+                await withButtonLock(clearOldBtn, async () => {
+                    try {
+                        const res = await cmFetch("/api/online/rooms/clear-old/", { method: "POST" });
+                        showToast(res.detail || "Old waiting rooms cleared.", "success");
+                        await refreshLobbyLists(true);
+                    } catch (err) {
+                        showToast(err.message, "danger");
+                    }
+                }, "Clearing...");
+            },
+        });
+    });
+
+    document.getElementById("quickMatchBtn").addEventListener("click", async function () {
+        await withButtonLock(this, async () => {
+            try {
+                const res = await cmFetch("/api/online/matchmaking/", {
+                    method: "POST",
+                    body: JSON.stringify({ time_control_seconds: 600, increment_seconds: 5 }),
+                });
+                window.location.href = `/online/room/${res.room.room_code}/`;
+            } catch (err) {
+                showToast(err.message, "danger");
+            }
+        }, "Matching...");
+    });
+
+    // Visibility-aware background lobby sync (15s interval, paused when hidden or modal open)
+    setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        if (document.querySelector(".modal.show")) return;
+        refreshLobbyLists(true);
+    }, 15000);
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+            refreshLobbyLists(true);
         }
     });
 })();

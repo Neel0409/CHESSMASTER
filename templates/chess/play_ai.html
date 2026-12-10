@@ -7,15 +7,15 @@
     <div class="row g-4 align-items-start">
         <div class="col-lg-7">
             <div class="cm-player-bar mb-2">
-                <div class="d-flex align-items-center gap-2">
-                    <span class="badge text-bg-secondary" id="topBadge">AI</span>
-                    <span class="fw-bold" id="topLabel">Computer</span>
+                <div class="cm-player-identity">
+                    <span class="badge text-bg-secondary flex-shrink-0" id="topBadge">AI</span>
+                    <span class="fw-bold cm-player-name" id="topLabel">Computer</span>
                 </div>
-                <div class="d-flex align-items-center gap-2">
-                    <span id="aiThinkingIndicator" class="cm-thinking-pill d-none">
+                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                    <span id="aiThinkingIndicator" class="cm-thinking-pill is-hidden">
                         <span class="spinner-border spinner-border-sm"></span> AI thinking...
                     </span>
-                    <div id="aiCapturedTop" class="d-flex align-items-center gap-1"></div>
+                    <div id="aiCapturedTop" class="cm-captured-strip"></div>
                 </div>
             </div>
 
@@ -24,11 +24,11 @@
             </div>
 
             <div class="cm-player-bar mt-2">
-                <div class="d-flex align-items-center gap-2">
-                    <span class="badge text-bg-warning text-dark" id="bottomBadge">YOU</span>
-                    <span class="fw-bold" id="bottomLabel">{{ user.username|default:"Player" }}</span>
+                <div class="cm-player-identity">
+                    <span class="badge text-bg-warning text-dark flex-shrink-0" id="bottomBadge">YOU</span>
+                    <span class="fw-bold cm-player-name" id="bottomLabel">{{ user.username|default:"Player" }}</span>
                 </div>
-                <div id="aiCapturedBottom" class="d-flex align-items-center gap-1"></div>
+                <div id="aiCapturedBottom" class="cm-captured-strip"></div>
             </div>
         </div>
 
@@ -118,37 +118,39 @@
     }
 
     function updateUI(state) {
-        gameState = state;
-        const humanColor = getHumanColor(state);
-        boardWidget.setPlayableColor(aiBusy ? "none" : humanColor);
-        boardWidget.render(state);
-        renderMovesList(document.getElementById("aiMovesList"), state.moves);
+        preserveScroll(() => {
+            gameState = state;
+            const humanColor = getHumanColor(state);
+            boardWidget.setPlayableColor(aiBusy ? "none" : humanColor);
+            boardWidget.render(state);
+            renderMovesList(document.getElementById("aiMovesList"), state.moves);
 
-        if (boardWidget.orientation === "white") {
-            renderCapturedPieces(document.getElementById("aiCapturedTop"), state.captured_by_black);
-            renderCapturedPieces(document.getElementById("aiCapturedBottom"), state.captured_by_white);
-        } else {
-            renderCapturedPieces(document.getElementById("aiCapturedTop"), state.captured_by_white);
-            renderCapturedPieces(document.getElementById("aiCapturedBottom"), state.captured_by_black);
-        }
+            if (boardWidget.orientation === "white") {
+                renderCapturedPieces(document.getElementById("aiCapturedTop"), state.captured_by_black);
+                renderCapturedPieces(document.getElementById("aiCapturedBottom"), state.captured_by_white);
+            } else {
+                renderCapturedPieces(document.getElementById("aiCapturedTop"), state.captured_by_white);
+                renderCapturedPieces(document.getElementById("aiCapturedBottom"), state.captured_by_black);
+            }
 
-        const badge = document.getElementById("aiStatusBadge");
-        const resultBanner = document.getElementById("aiResultBanner");
+            const badge = document.getElementById("aiStatusBadge");
+            const resultBanner = document.getElementById("aiResultBanner");
 
-        if (state.status === "completed") {
-            badge.className = "badge text-bg-secondary";
-            badge.textContent = `Finished (${state.result})`;
-            resultBanner.classList.remove("d-none");
-            const title = state.winner_color === "draw"
-                ? "Game Drawn"
-                : state.winner_color === humanColor ? "You Won!" : "Computer Wins";
-            document.getElementById("aiResultTitle").textContent = `${title} (${state.result})`;
-            document.getElementById("aiResultDesc").textContent = `Reason: ${state.termination_reason.replace(/_/g, " ")}`;
-        } else {
-            resultBanner.classList.add("d-none");
-            badge.className = state.in_check ? "badge text-bg-danger" : "badge text-bg-success";
-            badge.textContent = state.turn === humanColor ? "Your Turn" : "Computer's Turn";
-        }
+            if (state.status === "completed") {
+                badge.className = "badge text-bg-secondary";
+                badge.textContent = `Finished (${state.result})`;
+                resultBanner.classList.remove("d-none");
+                const title = state.winner_color === "draw"
+                    ? "Game Drawn"
+                    : state.winner_color === humanColor ? "You Won!" : "Computer Wins";
+                document.getElementById("aiResultTitle").textContent = `${title} (${state.result})`;
+                document.getElementById("aiResultDesc").textContent = `Reason: ${state.termination_reason.replace(/_/g, " ")}`;
+            } else {
+                resultBanner.classList.add("d-none");
+                badge.className = state.in_check ? "badge text-bg-danger" : "badge text-bg-success";
+                badge.textContent = state.turn === humanColor ? "Your Turn" : "Computer's Turn";
+            }
+        });
     }
 
     async function requestAIMove() {
@@ -157,16 +159,16 @@
         if (gameState.turn === humanColor) return;
 
         aiBusy = true;
-        document.getElementById("aiThinkingIndicator").classList.remove("d-none");
+        document.getElementById("aiThinkingIndicator").classList.remove("is-hidden");
         boardWidget.setPlayableColor("none");
         try {
             const data = await cmFetch(`/api/games/${gameId}/ai-move/`, { method: "POST" });
             aiBusy = false;
-            document.getElementById("aiThinkingIndicator").classList.add("d-none");
+            document.getElementById("aiThinkingIndicator").classList.add("is-hidden");
             updateUI(data);
         } catch (err) {
             aiBusy = false;
-            document.getElementById("aiThinkingIndicator").classList.add("d-none");
+            document.getElementById("aiThinkingIndicator").classList.add("is-hidden");
             showToast(err.message, "danger");
         }
     }
@@ -215,21 +217,27 @@
         }
     }
 
-    document.getElementById("aiStartBtn").addEventListener("click", startAIGame);
+    document.getElementById("aiStartBtn").addEventListener("click", async function () {
+        await withButtonLock(this, startAIGame);
+    });
     document.getElementById("aiFlipBtn").addEventListener("click", () => {
-        boardWidget.flip();
-        if (gameState) updateUI(gameState);
+        preserveScroll(() => {
+            boardWidget.flip();
+            if (gameState) updateUI(gameState);
+        });
     });
 
-    document.getElementById("aiUndoBtn").addEventListener("click", async () => {
+    document.getElementById("aiUndoBtn").addEventListener("click", async function () {
         if (!gameId || aiBusy) return;
-        try {
-            const data = await cmFetch(`/api/games/${gameId}/undo/`, { method: "POST" });
-            updateUI(data);
-            showToast("Last turn undone.", "info");
-        } catch (err) {
-            showToast(err.message, "warning");
-        }
+        await withButtonLock(this, async () => {
+            try {
+                const data = await cmFetch(`/api/games/${gameId}/undo/`, { method: "POST" });
+                updateUI(data);
+                showToast("Last turn undone.", "info");
+            } catch (err) {
+                showToast(err.message, "warning");
+            }
+        });
     });
 
     document.getElementById("aiResignBtn").addEventListener("click", () => {

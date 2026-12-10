@@ -16,6 +16,7 @@ from chess_game.services import (
 )
 
 from .models import ChessRoom
+from .services import is_room_expired
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +250,9 @@ class ChessRoomConsumer(AsyncWebsocketConsumer):
         try:
             room = ChessRoom.objects.select_related("host", "guest").get(room_code=self.room_code)
         except ObjectDoesNotExist:
+            return {"allowed": False, "role": None}
+
+        if connected and (room.status == ChessRoom.Status.CLOSED or is_room_expired(room)):
             return {"allowed": False, "role": None}
 
         role = None

@@ -1,18 +1,22 @@
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db.backends.postgresql.base import DatabaseWrapper as PostgresDatabaseWrapper
 from django.test import TransactionTestCase
+from django.utils import timezone
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from chess_game.models import ChessGame
+from chess_game.services import resign_game, submit_move
 from config.asgi import application
-from multiplayer.models import ChessRoom
-from multiplayer.services import join_room
+from multiplayer.models import ChessRoom, GameInvitation
+from multiplayer.services import cancel_room, expire_stale_rooms, join_room
 
 User = get_user_model()
 
@@ -336,6 +340,147 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
             self.assertEqual(warn_msg["type"], "error")
 
         await w_comm.disconnect()
+
+    def test_cancel_own_waiting_room_and_prevent_other_user_or_active_cancel(self):
+        cache.clear()
+        create_resp = self.client_host.post(
+            "/api/online/rooms/",
+            {"host_color": "white", "is_public": True},
+            format="json",
+        )
+        room_code = create_resp.data["room_code"]
+
+        # Another user cannot cancel host's room
+        unauth = self.client_intruder.post(f"/api/online/rooms/{room_code}/cancel/", format="json")
+        self.assertEqual(unauth.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Host cancels their own waiting room -> disappears from lobby & cannot be joined
+        cancel_resp = self.client_host.post(f"/api/online/rooms/{room_code}/cancel/", format="json")
+        self.assertEqual(cancel_resp.status_code, status.HTTP_200_OK)
+
+        room = ChessRoom.objects.get(room_code=room_code)
+        self.assertEqual(room.status, ChessRoom.Status.CLOSED)
+        self.assertEqual(room.game.status, ChessGame.Status.ABANDONED)
+        self.assertEqual(
+            room.invitations.first().status, GameInvitation.Status.EXPIRED
+        )
+
+        # Cancelled room cannot be joined
+        join_cancelled = self.client_guest.post(
+            "/api/online/rooms/join/", {"room_code": room_code}, format="json"
+        )
+        self.assertEqual(join_cancelled.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Cancelled room disappears from both my_rooms and public_rooms immediately
+        lobby_host = self.client_host.get("/api/online/lobby/").data
+        lobby_guest = self.client_guest.get("/api/online/lobby/").data
+        self.assertEqual(lobby_host["my_rooms"], [])
+        self.assertEqual(lobby_guest["public_rooms"], [])
+
+        # Active playing room cannot be cancelled
+        active_code = self.client_host.post(
+            "/api/online/rooms/", {"host_color": "white"}, format="json"
+        ).data["room_code"]
+        self.client_guest.post("/api/online/rooms/join/", {"room_code": active_code}, format="json")
+        active_cancel = self.client_host.post(
+            f"/api/online/rooms/{active_code}/cancel/", format="json"
+        )
+        self.assertEqual(active_cancel.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_clear_old_rooms_only_clears_users_eligible_waiting_rooms(self):
+        cache.clear()
+        # Host has 2 waiting rooms + 1 active playing room
+        w1 = self.client_host.post("/api/online/rooms/", {"host_color": "white"}, format="json").data["room_code"]
+        w2 = self.client_host.post("/api/online/rooms/", {"host_color": "black", "is_public": True}, format="json").data["room_code"]
+        active_code = self.client_host.post("/api/online/rooms/", {"host_color": "white"}, format="json").data["room_code"]
+        self.client_guest.post("/api/online/rooms/join/", {"room_code": active_code}, format="json")
+
+        # Intruder also has a waiting room that must NOT be affected
+        other_w = self.client_intruder.post("/api/online/rooms/", {"host_color": "white"}, format="json").data["room_code"]
+
+        clear_resp = self.client_host.post("/api/online/rooms/clear-old/", format="json")
+        self.assertEqual(clear_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(clear_resp.data["cleared_count"], 2)
+
+        self.assertEqual(ChessRoom.objects.get(room_code=w1).status, ChessRoom.Status.CLOSED)
+        self.assertEqual(ChessRoom.objects.get(room_code=w2).status, ChessRoom.Status.CLOSED)
+        self.assertEqual(ChessRoom.objects.get(room_code=active_code).status, ChessRoom.Status.PLAYING)
+        self.assertEqual(ChessRoom.objects.get(room_code=other_w).status, ChessRoom.Status.WAITING)
+
+    def test_auto_expiration_protects_active_and_completed_games_and_invalidates_invites(self):
+        cache.clear()
+        # 1. Expired public waiting room + invitation
+        exp_code = self.client_host.post(
+            "/api/online/rooms/", {"host_color": "white", "is_public": True}, format="json"
+        ).data["room_code"]
+        exp_room = ChessRoom.objects.get(room_code=exp_code)
+        exp_invite = exp_room.invitations.first()
+        ChessRoom.objects.filter(pk=exp_room.pk).update(
+            created_at=timezone.now() - timedelta(minutes=45)
+        )
+
+        # 2. Old active match (even disconnected) must NEVER auto-expire
+        act_code = self.client_host.post(
+            "/api/online/rooms/", {"host_color": "white"}, format="json"
+        ).data["room_code"]
+        self.client_guest.post("/api/online/rooms/join/", {"room_code": act_code}, format="json")
+        ChessRoom.objects.filter(room_code=act_code).update(
+            created_at=timezone.now() - timedelta(minutes=120),
+            host_connected=False,
+            guest_connected=False,
+        )
+
+        # 3. Completed match history must remain intact
+        done_code = self.client_host.post(
+            "/api/online/rooms/", {"host_color": "white"}, format="json"
+        ).data["room_code"]
+        self.client_guest.post("/api/online/rooms/join/", {"room_code": done_code}, format="json")
+        done_room = ChessRoom.objects.get(room_code=done_code)
+        submit_move(done_room.game_id, user=self.host, uci="e2e4")
+        resign_game(done_room.game_id, user=self.guest)
+
+        # Public listing triggers cleanup; expired challenge disappears
+        lobby_data = self.client_guest.get("/api/online/lobby/").data
+        public_codes = [r["room_code"] for r in lobby_data["public_rooms"]]
+        self.assertNotIn(exp_code, public_codes)
+
+        # Force check ensures expired room/invite are marked closed/expired
+        expire_stale_rooms(force=True)
+        exp_room.refresh_from_db()
+        exp_invite.refresh_from_db()
+        self.assertEqual(exp_room.status, ChessRoom.Status.CLOSED)
+        self.assertEqual(exp_invite.status, GameInvitation.Status.EXPIRED)
+
+        # Expired invitation URL cannot be accepted
+        self.client.force_login(self.guest)
+        invite_resp = self.client.get(f"/online/invite/{exp_invite.invite_token}/")
+        self.assertEqual(invite_resp.status_code, 302)
+        self.assertIn("/online/", invite_resp.url)
+        exp_room.refresh_from_db()
+        self.assertIsNone(exp_room.guest)
+
+        # Active match is still PLAYING
+        self.assertEqual(ChessRoom.objects.get(room_code=act_code).status, ChessRoom.Status.PLAYING)
+
+        # Completed match & moves remain intact
+        done_game = ChessGame.objects.get(pk=done_room.game_id)
+        self.assertEqual(done_game.status, ChessGame.Status.COMPLETED)
+        self.assertEqual(done_game.moves.count(), 1)
+        detail_resp = self.client.get(f"/game/{done_game.id}/")
+        self.assertEqual(detail_resp.status_code, 200)
+
+    def test_cancel_and_join_ordering_safety(self):
+        # Case A: Cancel happens before join -> join is rejected
+        c1 = self.client_host.post("/api/online/rooms/", {"host_color": "white"}, format="json").data["room_code"]
+        cancel_room(c1, self.host)
+        with self.assertRaises(ValueError):
+            join_room(c1, self.guest)
+
+        # Case B: Join happens before cancel -> cancel is rejected
+        c2 = self.client_host.post("/api/online/rooms/", {"host_color": "white"}, format="json").data["room_code"]
+        join_room(c2, self.guest)
+        with self.assertRaises(ValueError):
+            cancel_room(c2, self.host)
 
     @database_sync_to_async
     def _create_and_join_room(self):

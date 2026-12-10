@@ -314,6 +314,11 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@chessmaster.l
 # Chess / Stockfish Configuration
 STOCKFISH_PATH = os.environ.get("STOCKFISH_PATH", "").strip()
 
+# Multiplayer room & invitation cleanup configuration
+ROOM_EXPIRATION_MINUTES = int(os.environ.get("ROOM_EXPIRATION_MINUTES", "30"))
+ROOM_CLEAR_OLD_MINUTES = int(os.environ.get("ROOM_CLEAR_OLD_MINUTES", "0"))
+ROOM_CLEANUP_THROTTLE_SECONDS = int(os.environ.get("ROOM_CLEANUP_THROTTLE_SECONDS", "60"))
+
 # Production HTTPS & Security Hardening
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
