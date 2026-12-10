@@ -1,3 +1,5 @@
+import logging
+
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib import messages
@@ -14,6 +16,8 @@ from .models import ChessRoom, GameInvitation
 from .serializers import ChessRoomSerializer, CreateRoomSerializer, JoinRoomSerializer
 from .services import create_room, find_or_create_matchmaking, join_room, leave_room
 
+logger = logging.getLogger(__name__)
+
 
 def _notify_room_group(room_code: str, event: str, actor: str) -> None:
     channel_layer = get_channel_layer()
@@ -27,8 +31,13 @@ def _notify_room_group(room_code: str, event: str, actor: str) -> None:
                     "actor": actor,
                 },
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "Channel layer notification failed for room %s (%s): %s",
+                room_code,
+                type(exc).__name__,
+                exc,
+            )
 
 
 def _can_view_room(user, room: ChessRoom) -> bool:

@@ -1,13 +1,18 @@
+from unittest.mock import AsyncMock, patch
+
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
+from django.db.backends.postgresql.base import DatabaseWrapper as PostgresDatabaseWrapper
 from django.test import TransactionTestCase
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from chess_game.models import ChessGame
 from config.asgi import application
 from multiplayer.models import ChessRoom
+from multiplayer.services import join_room
 
 User = get_user_model()
 
@@ -24,7 +29,7 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         self.client_guest.force_authenticate(user=self.guest)
         self.client_intruder.force_authenticate(user=self.intruder)
 
-    def test_room_creation_joining_and_unauthorized_access(self):
+    def test_room_creation_joining_invalid_code_and_unauthorized_access(self):
         create_resp = self.client_host.post(
             "/api/online/rooms/",
             {"host_color": "white", "is_public": False, "allow_spectators": False},
@@ -32,12 +37,22 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         )
         self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED)
         room_code = create_resp.data["room_code"]
+        self.assertEqual(len(room_code), 8)
+        self.assertEqual(create_resp.data["status"], "waiting")
+
+        # Invalid room code returns 404
+        bad_join = self.client_guest.post(
+            "/api/online/rooms/join/",
+            {"room_code": "INVALID9"},
+            format="json",
+        )
+        self.assertEqual(bad_join.status_code, status.HTTP_404_NOT_FOUND)
 
         # Intruder cannot view private room details
         forbidden_resp = self.client_intruder.get(f"/api/online/rooms/{room_code}/")
         self.assertEqual(forbidden_resp.status_code, status.HTTP_403_FORBIDDEN)
 
-        # Guest joins with room code
+        # Guest joins with room code -> waiting becomes playing, colors assigned
         join_resp = self.client_guest.post(
             "/api/online/rooms/join/",
             {"room_code": room_code},
@@ -45,7 +60,11 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         )
         self.assertEqual(join_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(join_resp.data["status"], "playing")
+        self.assertEqual(join_resp.data["host"], "host_u")
         self.assertEqual(join_resp.data["guest"], "guest_u")
+        self.assertEqual(join_resp.data["game"]["white_player"], "host_u")
+        self.assertEqual(join_resp.data["game"]["black_player"], "guest_u")
+        self.assertEqual(join_resp.data["game"]["status"], "active")
 
         # Intruder cannot join an already full room
         full_resp = self.client_intruder.post(
@@ -55,19 +74,133 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         )
         self.assertEqual(full_resp.status_code, status.HTTP_400_BAD_REQUEST)
 
-    def test_leaving_waiting_room_does_not_alter_elo(self):
+    def test_leaving_waiting_and_playing_room_and_unauthorized_leave(self):
+        # 1. Waiting room leave by host closes room without error or ELO change
         create_resp = self.client_host.post(
             "/api/online/rooms/", {"host_color": "white"}, format="json"
         )
-        room_code = create_resp.data["room_code"]
-        leave_resp = self.client_host.post(f"/api/online/rooms/{room_code}/leave/", format="json")
+        waiting_code = create_resp.data["room_code"]
+
+        # Intruder cannot leave someone else's room
+        unauth_leave = self.client_intruder.post(
+            f"/api/online/rooms/{waiting_code}/leave/", format="json"
+        )
+        self.assertEqual(unauth_leave.status_code, status.HTTP_403_FORBIDDEN)
+
+        leave_resp = self.client_host.post(
+            f"/api/online/rooms/{waiting_code}/leave/", format="json"
+        )
         self.assertEqual(leave_resp.status_code, status.HTTP_200_OK)
-        room = ChessRoom.objects.get(room_code=room_code)
+        room = ChessRoom.objects.get(room_code=waiting_code)
         self.assertEqual(room.status, ChessRoom.Status.CLOSED)
         self.assertEqual(room.game.status, ChessGame.Status.ABANDONED)
         self.host.stats.refresh_from_db()
         self.assertEqual(self.host.stats.rating, 1200)
         self.assertEqual(self.host.stats.total_games, 0)
+
+        # 2. Active playing room leave forfeits match cleanly
+        play_code = self.client_host.post(
+            "/api/online/rooms/", {"host_color": "white"}, format="json"
+        ).data["room_code"]
+        self.client_guest.post(
+            "/api/online/rooms/join/", {"room_code": play_code}, format="json"
+        )
+        leave_playing = self.client_guest.post(
+            f"/api/online/rooms/{play_code}/leave/", format="json"
+        )
+        self.assertEqual(leave_playing.status_code, status.HTTP_200_OK)
+        finished_room = ChessRoom.objects.get(room_code=play_code)
+        self.assertEqual(finished_room.status, ChessRoom.Status.FINISHED)
+        self.assertEqual(finished_room.game.status, ChessGame.Status.COMPLETED)
+        self.assertEqual(finished_room.game.termination_reason, "resignation")
+        self.assertEqual(finished_room.game.winner, self.host)
+
+    def test_room_cannot_exceed_two_players_and_rejoin_is_idempotent(self):
+        create_resp = self.client_host.post(
+            "/api/online/rooms/", {"host_color": "white"}, format="json"
+        )
+        room_code = create_resp.data["room_code"]
+
+        # Guest joins once -> succeeds
+        joined = join_room(room_code, self.guest)
+        self.assertEqual(joined.status, ChessRoom.Status.PLAYING)
+        self.assertEqual(joined.guest, self.guest)
+        self.assertEqual(joined.game.black_player, self.guest)
+        self.assertEqual(joined.game.status, ChessGame.Status.ACTIVE)
+
+        # Guest or host rejoining is idempotent
+        rejoined = join_room(room_code, self.guest)
+        self.assertEqual(rejoined.guest, self.guest)
+
+        # Third user attempting to join is rejected; room remains locked to host + guest
+        with self.assertRaises(ValueError):
+            join_room(room_code, self.intruder)
+
+        room = ChessRoom.objects.get(room_code=room_code)
+        self.assertEqual(room.host, self.host)
+        self.assertEqual(room.guest, self.guest)
+
+    def test_postgresql_select_for_update_of_self_avoids_outer_join_lock(self):
+        pg_conn = PostgresDatabaseWrapper(
+            {
+                "ENGINE": "django.db.backends.postgresql",
+                "NAME": "chessmaster",
+                "USER": "",
+                "PASSWORD": "",
+                "HOST": "",
+                "PORT": "",
+                "TIME_ZONE": None,
+                "CONN_HEALTH_CHECKS": False,
+                "CONN_MAX_AGE": 0,
+                "AUTOCOMMIT": True,
+                "ATOMIC_REQUESTS": False,
+                "OPTIONS": {},
+            }
+        )
+        with patch.object(pg_conn, "get_autocommit", return_value=False):
+            qs = (
+                ChessRoom.objects.select_for_update(of=("self",))
+                .select_related("game", "host", "guest")
+                .filter(room_code="ABC12345")
+            )
+            sql, _ = qs.query.get_compiler(connection=pg_conn).as_sql()
+            self.assertIn("LEFT OUTER JOIN", sql)
+            self.assertIn('FOR UPDATE OF "multiplayer_chessroom"', sql)
+
+            mm_qs = ChessRoom.objects.select_for_update(of=("self",), skip_locked=True).filter(
+                status=ChessRoom.Status.WAITING
+            )
+            mm_sql, _ = mm_qs.query.get_compiler(connection=pg_conn).as_sql()
+            self.assertIn('FOR UPDATE OF "multiplayer_chessroom" SKIP LOCKED', mm_sql)
+
+    def test_redis_channel_layer_production_timeout_configuration(self):
+        from channels_redis.core import RedisChannelLayer
+
+        from config.settings import REST_FRAMEWORK
+
+        self.assertIn("auth", REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"])
+
+        layer = RedisChannelLayer(
+            hosts=[
+                {
+                    "address": "redis://localhost:6379/0",
+                    "socket_timeout": 15.0,
+                    "socket_connect_timeout": 10.0,
+                    "retry_on_timeout": True,
+                    "health_check_interval": 30,
+                    "socket_keepalive": True,
+                    "max_connections": 35,
+                }
+            ],
+            capacity=1500,
+            expiry=30,
+        )
+        pool = layer.create_pool(0)
+        self.assertGreater(pool.connection_kwargs["socket_timeout"], layer.brpop_timeout)
+        self.assertEqual(pool.connection_kwargs["socket_connect_timeout"], 10.0)
+        self.assertTrue(pool.connection_kwargs["retry_on_timeout"])
+        self.assertEqual(pool.connection_kwargs["health_check_interval"], 30)
+        self.assertTrue(pool.connection_kwargs["socket_keepalive"])
 
     async def _ws_headers_for_user(self, user):
         from django.test import Client
@@ -83,8 +216,7 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
             (b"origin", b"http://localhost:8000"),
         ]
 
-    async def test_websocket_gameplay_validation_and_elo_update(self):
-        # Create and join room synchronously via DB helpers
+    async def test_websocket_gameplay_validation_reconnect_and_elo_update(self):
         room_code = await self._create_and_join_room()
 
         # Unauthenticated WebSocket rejected
@@ -93,7 +225,7 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
             f"/ws/room/{room_code}/",
             headers=[(b"origin", b"http://localhost:8000")],
         )
-        connected, close_code = await anon_comm.connect()
+        connected, _ = await anon_comm.connect()
         self.assertFalse(connected)
 
         # Intruder WebSocket rejected on private room
@@ -101,7 +233,7 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         intruder_comm = WebsocketCommunicator(
             application, f"/ws/room/{room_code}/", headers=intruder_headers
         )
-        connected, close_code = await intruder_comm.connect()
+        connected, _ = await intruder_comm.connect()
         self.assertFalse(connected)
 
         # Host (White) and Guest (Black) connect
@@ -113,7 +245,6 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         self.assertTrue(w_ok)
         init_w = await w_comm.receive_json_from()
         self.assertEqual(init_w["role"], "white")
-        # Drain player_connected broadcast
         await w_comm.receive_json_from()
 
         b_headers = await self._ws_headers_for_user(self.guest)
@@ -124,13 +255,37 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         self.assertTrue(b_ok)
         init_b = await b_comm.receive_json_from()
         self.assertEqual(init_b["role"], "black")
-        # Drain player_connected broadcasts
         await b_comm.receive_json_from()
         await w_comm.receive_json_from()
 
-        # Play Fool's Mate (White: f2f3, Black: e7e5, White: g2g4, Black: d8h4)
+        # Out-of-turn move by Black rejected cleanly without closing connection
+        await b_comm.send_json_to({"action": "make_move", "uci": "e7e5"})
+        err_msg = await b_comm.receive_json_from()
+        self.assertEqual(err_msg["type"], "error")
+
+        # White plays f2f3, both receive update
+        await w_comm.send_json_to({"action": "make_move", "uci": "f2f3"})
+        await w_comm.receive_json_from()
+        await b_comm.receive_json_from()
+
+        # Black disconnects and reconnects safely, receiving synced FEN/moves
+        await b_comm.disconnect()
+        dc_msg = await w_comm.receive_json_from()
+        self.assertEqual(dc_msg["event"], "player_disconnected")
+
+        b_comm = WebsocketCommunicator(
+            application, f"/ws/room/{room_code}/", headers=b_headers
+        )
+        b_reok, _ = await b_comm.connect()
+        self.assertTrue(b_reok)
+        reinit_b = await b_comm.receive_json_from()
+        self.assertEqual(len(reinit_b["game"]["moves"]), 1)
+        self.assertEqual(reinit_b["game"]["turn"], "black")
+        await b_comm.receive_json_from()
+        await w_comm.receive_json_from()
+
+        # Complete Fool's Mate: Black e7e5, White g2g4, Black d8h4
         for comm, uci in (
-            (w_comm, "f2f3"),
             (b_comm, "e7e5"),
             (w_comm, "g2g4"),
             (b_comm, "d8h4"),
@@ -154,9 +309,37 @@ class MultiplayerRoomAndWebSocketTests(TransactionTestCase):
         await w_comm.disconnect()
         await b_comm.disconnect()
 
+    async def test_websocket_survives_temporary_redis_timeout_on_group_send(self):
+        room_code = await self._create_and_join_room()
+        w_headers = await self._ws_headers_for_user(self.host)
+        w_comm = WebsocketCommunicator(
+            application, f"/ws/room/{room_code}/", headers=w_headers
+        )
+        w_ok, _ = await w_comm.connect()
+        self.assertTrue(w_ok)
+        await w_comm.receive_json_from()
+        await w_comm.receive_json_from()
+
+        from channels.layers import channel_layers
+
+        default_layer = channel_layers["default"]
+        with patch.object(
+            default_layer,
+            "group_send",
+            new=AsyncMock(side_effect=RedisTimeoutError("Timeout reading from redis:6379")),
+        ):
+            await w_comm.send_json_to({"action": "make_move", "uci": "e2e4"})
+            state_msg = await w_comm.receive_json_from()
+            warn_msg = await w_comm.receive_json_from()
+            self.assertEqual(state_msg["type"], "room_state")
+            self.assertEqual(len(state_msg["game"]["moves"]), 1)
+            self.assertEqual(warn_msg["type"], "error")
+
+        await w_comm.disconnect()
+
     @database_sync_to_async
     def _create_and_join_room(self):
-        from multiplayer.services import create_room, join_room
+        from multiplayer.services import create_room
 
         room = create_room(host=self.host, host_color="white", is_rated=True, allow_spectators=False)
         join_room(room.room_code, self.guest)

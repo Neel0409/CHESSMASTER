@@ -58,8 +58,11 @@ def create_room(
 def join_room(room_code: str, user: User) -> ChessRoom:
     code = room_code.strip().upper()
     with transaction.atomic():
-        room = ChessRoom.objects.select_for_update().select_related("game", "host", "guest").get(
-            room_code=code
+        # Use of=("self",) so PostgreSQL locks only ChessRoom and not nullable outer-joined tables
+        room = (
+            ChessRoom.objects.select_for_update(of=("self",))
+            .select_related("game", "host", "guest")
+            .get(room_code=code)
         )
         # Idempotent rejoin for host or guest
         if user in (room.host, room.guest):
@@ -72,7 +75,7 @@ def join_room(room_code: str, user: User) -> ChessRoom:
         room.status = ChessRoom.Status.PLAYING
         room.save(update_fields=["guest", "status", "updated_at"])
 
-        if room.game:
+        if room.game_id:
             game = ChessGame.objects.select_for_update().get(pk=room.game_id)
             if room.host_color == "white":
                 game.black_player = user
@@ -81,6 +84,8 @@ def join_room(room_code: str, user: User) -> ChessRoom:
             game.status = ChessGame.Status.ACTIVE
             game.last_move_at = timezone.now()
             game.save(update_fields=["white_player", "black_player", "status", "last_move_at"])
+            # Keep cached relation on returned ChessRoom up to date for immediate serialization
+            room.game = game
 
     return room
 
@@ -88,7 +93,12 @@ def join_room(room_code: str, user: User) -> ChessRoom:
 def leave_room(room_code: str, user: User) -> ChessRoom:
     code = room_code.strip().upper()
     with transaction.atomic():
-        room = ChessRoom.objects.select_for_update().select_related("game").get(room_code=code)
+        # Use of=("self",) so PostgreSQL does not fail with outer-join FOR UPDATE on nullable game/guest
+        room = (
+            ChessRoom.objects.select_for_update(of=("self",))
+            .select_related("game", "host", "guest")
+            .get(room_code=code)
+        )
         if user not in (room.host, room.guest):
             raise PermissionError("You are not a participant in this room.")
 
@@ -96,16 +106,19 @@ def leave_room(room_code: str, user: User) -> ChessRoom:
             if user == room.host:
                 room.status = ChessRoom.Status.CLOSED
                 room.save(update_fields=["status", "updated_at"])
-                if room.game:
-                    ChessGame.objects.filter(pk=room.game_id).update(
+                if room.game_id:
+                    ChessGame.objects.select_for_update().filter(pk=room.game_id).update(
                         status=ChessGame.Status.ABANDONED,
                         termination_reason="abandoned",
                         end_time=timezone.now(),
                     )
-        elif room.status == ChessRoom.Status.PLAYING and room.game:
+        elif room.status == ChessRoom.Status.PLAYING and room.game_id:
             if room.game.status == ChessGame.Status.ACTIVE:
                 resign_game(room.game_id, user=user)
                 room.refresh_from_db()
+            elif room.game.status == ChessGame.Status.COMPLETED:
+                room.status = ChessRoom.Status.FINISHED
+                room.save(update_fields=["status", "updated_at"])
 
     return room
 
@@ -122,7 +135,7 @@ def find_or_create_matchmaking(
     """
     with transaction.atomic():
         candidate = (
-            ChessRoom.objects.select_for_update()
+            ChessRoom.objects.select_for_update(of=("self",), skip_locked=True)
             .filter(
                 status=ChessRoom.Status.WAITING,
                 is_public=True,

@@ -153,15 +153,30 @@ def _configure_database():
 DATABASES = _configure_database()
 
 # Channel Layers & Cache (Redis required in production; InMemory/LocMem allowed in dev)
-REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+REDIS_URL = os.environ.get("REDIS_URL", "").strip().strip('"').strip("'")
 if REDIS_URL:
+    _redis_scheme = urlparse(REDIS_URL).scheme.lower()
+    if _redis_scheme not in ("redis", "rediss", "unix"):
+        raise ImproperlyConfigured(
+            f"Unsupported REDIS_URL scheme '{_redis_scheme}'. Expected redis://, rediss://, or unix://."
+        )
+    # socket_timeout MUST exceed channels_redis brpop_timeout (5s) to prevent TimeoutError on idle BZPOPMIN
+    _redis_host_config = {
+        "address": REDIS_URL,
+        "socket_timeout": float(os.environ.get("REDIS_SOCKET_TIMEOUT", "15")),
+        "socket_connect_timeout": float(os.environ.get("REDIS_CONNECT_TIMEOUT", "10")),
+        "retry_on_timeout": True,
+        "health_check_interval": int(os.environ.get("REDIS_HEALTH_CHECK_INTERVAL", "30")),
+        "socket_keepalive": True,
+        "max_connections": int(os.environ.get("REDIS_MAX_CONNECTIONS", "35")),
+    }
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
             "CONFIG": {
-                "hosts": [REDIS_URL],
+                "hosts": [_redis_host_config],
                 "capacity": 1500,
-                "expiry": 10,
+                "expiry": 30,
             },
         }
     }
@@ -169,6 +184,13 @@ if REDIS_URL:
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": REDIS_URL,
+            "OPTIONS": {
+                "socket_timeout": float(os.environ.get("REDIS_CACHE_SOCKET_TIMEOUT", "5")),
+                "socket_connect_timeout": float(os.environ.get("REDIS_CONNECT_TIMEOUT", "5")),
+                "retry_on_timeout": True,
+                "health_check_interval": int(os.environ.get("REDIS_HEALTH_CHECK_INTERVAL", "30")),
+                "max_connections": int(os.environ.get("REDIS_CACHE_MAX_CONNECTIONS", "10")),
+            },
         }
     }
 else:

@@ -1,4 +1,5 @@
 import json
+import logging
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
@@ -16,12 +17,15 @@ from chess_game.services import (
 
 from .models import ChessRoom
 
+logger = logging.getLogger(__name__)
+
 
 class ChessRoomConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.room_code = self.scope["url_route"]["kwargs"]["room_code"].upper()
         self.room_group_name = f"chess_room_{self.room_code}"
         self.user = self.scope.get("user")
+        self._joined_group = False
 
         if not self.user or not self.user.is_authenticated:
             await self.close(code=4401)
@@ -33,7 +37,21 @@ class ChessRoomConsumer(AsyncWebsocketConsumer):
             return
 
         self.role = auth_info["role"]
-        await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+        try:
+            await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+            self._joined_group = True
+        except Exception as exc:
+            logger.error(
+                "Channel layer error on connect for room %s (%s): %s",
+                self.room_code,
+                type(exc).__name__,
+                exc,
+            )
+            if self.role in ("white", "black"):
+                await self._authorize_and_mark_connected(False)
+            await self.close(code=4503)
+            return
+
         await self.accept()
 
         payload = await self._get_room_state_payload()
@@ -47,29 +65,36 @@ class ChessRoomConsumer(AsyncWebsocketConsumer):
                 }
             )
         )
-        await self.channel_layer.group_send(
-            self.room_group_name,
+        await self._safe_group_send(
             {
                 "type": "broadcast_room_state",
                 "event": "player_connected",
                 "actor": self.user.username,
-            },
+            }
         )
 
     async def disconnect(self, close_code):
         if hasattr(self, "user") and self.user and self.user.is_authenticated and hasattr(self, "role"):
             if self.role in ("white", "black"):
                 await self._authorize_and_mark_connected(False)
-                await self.channel_layer.group_send(
-                    self.room_group_name,
-                    {
-                        "type": "broadcast_room_state",
-                        "event": "player_disconnected",
-                        "actor": self.user.username,
-                    },
+                if self._joined_group:
+                    await self._safe_group_send(
+                        {
+                            "type": "broadcast_room_state",
+                            "event": "player_disconnected",
+                            "actor": self.user.username,
+                        }
+                    )
+        if self._joined_group and hasattr(self, "room_group_name"):
+            try:
+                await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
+            except Exception as exc:
+                logger.warning(
+                    "Channel layer error on disconnect for room %s (%s): %s",
+                    getattr(self, "room_code", "?"),
+                    type(exc).__name__,
+                    exc,
                 )
-        if hasattr(self, "room_group_name"):
-            await self.channel_layer.group_discard(self.room_group_name, self.channel_name)
 
     async def receive(self, text_data=None, bytes_data=None):
         if not text_data:
@@ -102,15 +127,16 @@ class ChessRoomConsumer(AsyncWebsocketConsumer):
         if action == "chat":
             msg = str(data.get("message", "")).strip()[:250]
             if msg:
-                await self.channel_layer.group_send(
-                    self.room_group_name,
+                ok = await self._safe_group_send(
                     {
                         "type": "broadcast_chat",
                         "username": self.user.username,
                         "role": self.role,
                         "message": msg,
-                    },
+                    }
                 )
+                if not ok:
+                    await self._send_error("Chat broadcast temporarily unavailable.")
             return
 
         if self.role not in ("white", "black"):
@@ -122,69 +148,71 @@ class ChessRoomConsumer(AsyncWebsocketConsumer):
             if not res["ok"]:
                 await self._send_error(res["error"])
                 return
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    "type": "broadcast_room_state",
-                    "event": "move_made",
-                    "actor": self.user.username,
-                },
-            )
+            await self._broadcast_or_fallback_self("move_made")
         elif action == "resign":
             res = await self._handle_resign()
             if not res["ok"]:
                 await self._send_error(res["error"])
                 return
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    "type": "broadcast_room_state",
-                    "event": "game_resigned",
-                    "actor": self.user.username,
-                },
-            )
+            await self._broadcast_or_fallback_self("game_resigned")
         elif action == "offer_draw":
             res = await self._handle_offer_draw()
             if not res["ok"]:
                 await self._send_error(res["error"])
                 return
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    "type": "broadcast_room_state",
-                    "event": "draw_offered",
-                    "actor": self.user.username,
-                },
-            )
+            await self._broadcast_or_fallback_self("draw_offered")
         elif action == "respond_draw":
             accept = bool(data.get("accept", False))
             res = await self._handle_respond_draw(accept)
             if not res["ok"]:
                 await self._send_error(res["error"])
                 return
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    "type": "broadcast_room_state",
-                    "event": "draw_accepted" if accept else "draw_declined",
-                    "actor": self.user.username,
-                },
-            )
+            await self._broadcast_or_fallback_self("draw_accepted" if accept else "draw_declined")
         elif action == "claim_timeout":
             res = await self._handle_claim_timeout()
             if not res["ok"]:
                 await self._send_error(res["error"])
                 return
-            await self.channel_layer.group_send(
-                self.room_group_name,
-                {
-                    "type": "broadcast_room_state",
-                    "event": "timeout",
-                    "actor": self.user.username,
-                },
-            )
+            await self._broadcast_or_fallback_self("timeout")
         else:
             await self._send_error("Unknown WebSocket action.")
+
+    async def _safe_group_send(self, event_payload: dict) -> bool:
+        try:
+            await self.channel_layer.group_send(self.room_group_name, event_payload)
+            return True
+        except Exception as exc:
+            logger.error(
+                "Channel layer group_send failed for room %s (%s): %s",
+                self.room_code,
+                type(exc).__name__,
+                exc,
+            )
+            return False
+
+    async def _broadcast_or_fallback_self(self, event_name: str) -> None:
+        sent = await self._safe_group_send(
+            {
+                "type": "broadcast_room_state",
+                "event": event_name,
+                "actor": self.user.username,
+            }
+        )
+        if not sent:
+            payload = await self._get_room_state_payload()
+            await self.send(
+                text_data=json.dumps(
+                    {
+                        "type": "room_state",
+                        "event": event_name,
+                        "actor": self.user.username,
+                        "role": self.role,
+                        "room": payload["room"],
+                        "game": payload["game"],
+                    }
+                )
+            )
+            await self._send_error("Real-time opponent sync delayed; please refresh if needed.")
 
     async def broadcast_room_state(self, event):
         payload = await self._get_room_state_payload()
